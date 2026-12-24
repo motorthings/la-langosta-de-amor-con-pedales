@@ -38,7 +38,7 @@ function showLibrary() {
       const peak = segs.reduce((m, s) => Math.max(m, segmentPeakW(s)), 0);
       const diff = Math.round((w.difficulty != null ? w.difficulty : 1) * 100);
       return `
-        <article class="workout-card" data-id="${esc(w.id)}" draggable="true">
+        <article class="workout-card" data-id="${esc(w.id)}" draggable="false">
           <div class="drag-handle" aria-hidden="true">
             <svg viewBox="0 0 16 24" fill="currentColor"><circle cx="5" cy="6" r="1.8"/><circle cx="11" cy="6" r="1.8"/><circle cx="5" cy="12" r="1.8"/><circle cx="11" cy="12" r="1.8"/><circle cx="5" cy="18" r="1.8"/><circle cx="11" cy="18" r="1.8"/></svg>
           </div>
@@ -103,7 +103,7 @@ function showLibrary() {
 
   let dragSrcId = null;
 
-  root.querySelectorAll('.workout-card').forEach((card) => {
+  root.querySelectorAll('.workout-card[data-id]').forEach((card) => {
     const id = card.dataset.id;
     const find = () => loadWorkouts().find((x) => x.id === id);
     card.querySelector('[data-act="ride"]').addEventListener('click', () => {
@@ -131,13 +131,20 @@ function showLibrary() {
       }
     });
 
-    // Drag-to-reorder
+    // Drag-to-reorder — enable draggable only while holding the handle
+    const handle = card.querySelector('.drag-handle');
+    if (handle) {
+      handle.addEventListener('mousedown', () => { card.draggable = true; });
+      handle.addEventListener('mouseup', () => { card.draggable = false; });
+    }
     card.addEventListener('dragstart', (e) => {
+      if (!card.draggable) { e.preventDefault(); return; }
       dragSrcId = id;
       e.dataTransfer.effectAllowed = 'move';
       requestAnimationFrame(() => card.classList.add('dragging'));
     });
     card.addEventListener('dragend', () => {
+      card.draggable = false;
       card.classList.remove('dragging');
       root.querySelectorAll('.workout-card.drag-over').forEach((c) => c.classList.remove('drag-over'));
       dragSrcId = null;
