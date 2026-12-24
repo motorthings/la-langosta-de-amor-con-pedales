@@ -1,0 +1,717 @@
+// Ride screen: connect devices, play the workout, live dashboard with +/-5%
+// difficulty, end -> summary.
+
+import {
+  connectPowerMeter, connectHeartRate, startSimulator, bleSupported, describeBleError,
+} from './ble.js';
+import { createSession, targetAt, inBand, intervalSummary } from './session.js';
+import {
+  getFtp, expandWorkout, workoutDuration, clampDifficulty, DIFFICULTY_STEP,
+} from './workouts.js';
+import { profileSvg, fmtTime, esc, zoneColor, formatTarget, segmentPeakW } from './ui.js';
+import { saveRide } from './history.js';
+import { log } from './log.js';
+
+const ARROW_UP = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1 L21 9 L19 9 L19 17 L5 17 L5 9 L3 9 Z"/><rect x="5" y="18" width="14" height="1.5" rx="0.75"/><rect x="5" y="20.2" width="14" height="1.5" rx="0.75"/><rect x="5" y="22.4" width="14" height="1.5" rx="0.75"/></svg>';
+const ARROW_DOWN = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="0" width="14" height="1.5" rx="0.75"/><rect x="5" y="2.2" width="14" height="1.5" rx="0.75"/><rect x="5" y="4.4" width="14" height="1.5" rx="0.75"/><path d="M12 23 L3 15 L5 15 L5 7 L19 7 L19 15 L21 15 Z"/></svg>';
+const CHECK_BIG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5 9.5 18 20 6.5"/></svg>';
+
+const ICONS = {
+  power: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 5 14h6l-1 8 8-12h-6l1-8z"/></svg>',
+  hr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>',
+  rollers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="6.5" cy="16.5" r="3.5"/><circle cx="17.5" cy="16.5" r="3.5"/><path d="M2 10h20M6.5 13l5.5-8 5.5 8"/></svg>',
+  cadence: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
+};
+
+export function renderRideScreen(root, workout, { onExit, onFinished }) {
+  const ftp = getFtp();
+  const segs = expandWorkout(workout, ftp);
+  const totalSec = workoutDuration(workout, ftp);
+  const peak = segs.reduce((m, s) => Math.max(m, segmentPeakW(s)), 0);
+  const startDifficulty = clampDifficulty(workout.difficulty ?? 1);
+
+  let powerSrc = null;
+  let hrSrc = null;
+  let simMode = false;
+  let session = null;
+  let timer = null;
+  let railSig = -1;
+  let diffSig = -1;
+  let indState = null;
+  let viewMode = '3s'; // '3s' | 'avg'
+
+  // Sources expose either onPower/onHr (simulator) or onMeasurement (BLE).
+  function subscribePower(src, cb) {
+    if (typeof src.onPower === 'function') src.onPower(cb);
+    else src.onMeasurement(cb);
+  }
+  function subscribeHr(src, cb) {
+    if (typeof src.onHr === 'function') src.onHr(cb);
+    else src.onMeasurement(cb);
+  }
+
+  // ---------- Connect phase ----------
+
+  function renderConnect() {
+    root.innerHTML = `
+      <section class="screen screen-connect">
+        <button class="back-link" id="con-back">← Back to workouts</button>
+        <h2>${esc(workout.name)}</h2>
+        <div class="meta">${fmtTime(totalSec)} · ${segs.length} interval${segs.length === 1 ? '' : 's'} · peak ${peak} W · FTP ${ftp} W · difficulty ${Math.round(startDifficulty * 100)}%</div>
+        <div class="thumb" style="height:120px;background:#0b0f14;border-radius:8px;overflow:hidden;margin:14px 0">${profileSvg(segs, { ftp, height: 170 })}</div>
+
+        <h3 class="pair-h">Pair devices</h3>
+        <div class="connect-grid">
+          <button class="dev-tile" id="btn-power" type="button">
+            <span class="dev-icon">${ICONS.power}</span>
+            <span class="dev-body">
+              <span class="dev-name">Power meter</span>
+              <span class="dev-sub">SRAM AXS · Cycling Power</span>
+              <span class="status" id="status-power">Not connected</span>
+            </span>
+            <span class="dev-cta">Pair</span>
+          </button>
+          <button class="dev-tile" id="btn-hr" type="button">
+            <span class="dev-icon">${ICONS.hr}</span>
+            <span class="dev-body">
+              <span class="dev-name">Heart rate</span>
+              <span class="dev-sub">Garmin strap · Heart Rate</span>
+              <span class="status" id="status-hr">Not connected</span>
+            </span>
+            <span class="dev-cta">Pair</span>
+          </button>
+          <div class="dev-tile locked" aria-disabled="true">
+            <span class="dev-icon">${ICONS.rollers}</span>
+            <span class="dev-body">
+              <span class="dev-name">Rollers</span>
+              <span class="dev-sub">InsideRide E-Motion · FTMS</span>
+              <span class="status">Erg control in v2</span>
+            </span>
+          </div>
+        </div>
+        <p class="hint" style="margin-bottom:16px">Spin the crank to wake the SRAM meter, and close the SRAM AXS app first: the meter takes one Bluetooth connection. Heart rate is optional.</p>
+
+        <div class="connect-actions">
+          <button class="btn primary" id="btn-start" disabled>Start ride</button>
+          <button class="btn" id="btn-sim">Use simulator (no hardware)</button>
+        </div>
+        ${bleSupported() ? '' : '<p class="hint" style="margin-top:12px">Web Bluetooth needs Chrome or Edge at http://localhost. The simulator works in any browser.</p>'}
+      </section>`;
+
+    const startBtn = document.getElementById('btn-start');
+    const refreshStart = () => { startBtn.disabled = !powerSrc; };
+
+    const setStatus = (id, text, cls) => {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = 'status' + (cls ? ' ' + cls : '');
+    };
+
+    document.getElementById('con-back').addEventListener('click', () => {
+      document.removeEventListener('keydown', onKeydown);
+      if (powerSrc) { try { powerSrc.disconnect(); } catch (e) { /* ignore */ } }
+      if (hrSrc && hrSrc !== powerSrc) { try { hrSrc.disconnect(); } catch (e) { /* ignore */ } }
+      onExit();
+    });
+
+    document.getElementById('btn-power').addEventListener('click', async () => {
+      setStatus('status-power', 'Choose your meter in the browser dialog...', '');
+      try {
+        powerSrc = await connectPowerMeter();
+        setStatus('status-power', `Connected: ${powerSrc.name}`, 'ok');
+        powerSrc.onDisconnect(() => setStatus('status-power', 'Disconnected', 'err'));
+      } catch (err) {
+        powerSrc = null;
+        setStatus('status-power', describeBleError(err), 'err');
+      }
+      refreshStart();
+    });
+
+    document.getElementById('btn-hr').addEventListener('click', async () => {
+      setStatus('status-hr', 'Choose your strap in the browser dialog...', '');
+      try {
+        hrSrc = await connectHeartRate();
+        setStatus('status-hr', `Connected: ${hrSrc.name}`, 'ok');
+        hrSrc.onDisconnect(() => setStatus('status-hr', 'Disconnected', 'err'));
+      } catch (err) {
+        hrSrc = null;
+        setStatus('status-hr', describeBleError(err), 'err');
+      }
+    });
+
+    document.getElementById('btn-sim').addEventListener('click', () => {
+      if (powerSrc && powerSrc.disconnect) powerSrc.disconnect();
+      if (hrSrc && hrSrc !== powerSrc && hrSrc.disconnect) hrSrc.disconnect();
+      simMode = true;
+      powerSrc = startSimulator(() => {
+        if (!session) return { targetW: 0, drift: false, running: false };
+        const s = session.snapshot();
+        const t = s.segment ? targetAt(s.segment, s.elapsed) : null;
+        return {
+          // Free-ride blocks get a steady aerobic effort from the simulator.
+          targetW: t != null ? Math.round(t) : Math.round(ftp * 0.7),
+          drift: s.segIndex % 2 === 1,
+          running: s.state === 'running',
+        };
+      });
+      hrSrc = null;
+      setStatus('status-power', 'Simulator', 'ok');
+      setStatus('status-hr', 'Simulator', 'ok');
+      document.getElementById('btn-power').disabled = true;
+      document.getElementById('btn-hr').disabled = true;
+      document.getElementById('btn-sim').disabled = true;
+      refreshStart();
+    });
+
+    startBtn.addEventListener('click', () => {
+      if (!powerSrc) return;
+      startRide();
+    });
+  }
+
+  // ---------- Ride phase ----------
+
+  function startRide() {
+    session = createSession({ workout, ftp, sim: simMode });
+    session.start();
+    subscribePower(powerSrc, (msg) => session.onPower(msg));
+    if (hrSrc && hrSrc !== powerSrc) subscribeHr(hrSrc, (msg) => session.onHr(msg));
+    else if (typeof powerSrc.onHr === 'function') subscribeHr(powerSrc, (msg) => session.onHr(msg));
+    wireDisconnects();
+    renderRide();
+    timer = setInterval(onTimer, 250);
+    onTimer();
+    log('ride.started', { workout: workout.name, sim: simMode, totalSec, difficulty: session.difficulty });
+  }
+
+  function wireDisconnects() {
+    if (powerSrc && !simMode) {
+      powerSrc.onDisconnect(() => {
+        if (!session || session.state === 'finished') return;
+        if (session.state === 'running') session.pause();
+        setPill('pill-pwr', 'Power lost', 'warn');
+        showBanner('Power meter disconnected. Ride paused.', { reconnect: true });
+        log('ride.power_lost', {});
+      });
+    }
+    if (hrSrc && hrSrc !== powerSrc && !simMode) {
+      hrSrc.onDisconnect(() => {
+        setPill('pill-hr', 'HR lost', 'warn');
+        log('ride.hr_lost', {});
+      });
+    }
+  }
+
+  function renderRide() {
+    root.innerHTML = `
+      <section class="screen screen-ride">
+        <header class="ride-head">
+          <div class="ride-title">
+            <h2>${esc(workout.name)}</h2>
+            <button class="pill ok" id="pill-pwr" type="button" title="Pair devices">${simMode ? 'Simulator' : 'Power connected'}</button>
+            <button class="pill" id="pill-hr" type="button" title="Pair devices">${simMode ? 'Simulator HR' : (hrSrc ? 'HR connected' : 'No HR')}</button>
+          </div>
+          <div class="ride-clock"><span id="clock-elapsed">00:00</span><span class="dim"> / </span><span id="clock-total">${fmtTime(totalSec)}</span></div>
+        </header>
+
+        <div class="banner" id="banner" hidden></div>
+
+        <div class="ride-body">
+          <div class="tile tile-primary hero-power" id="tile-3s">
+            <div class="tile-top-row">
+              <div class="pwr-primary">
+                <div class="metric-col-label">Power</div>
+                <div class="pwr-val"><span id="v-3s" class="pwr-num">--</span><small>W</small></div>
+              </div>
+              <div class="side-metric">
+                <span class="side-icon">${ICONS.cadence}</span>
+                <div class="side-body">
+                  <div class="metric-col-label">Cadence</div>
+                  <div class="side-val"><span id="v-cad">--</span><small>rpm</small></div>
+                </div>
+              </div>
+              <div class="side-metric">
+                <span class="side-icon">${ICONS.hr}</span>
+                <div class="side-body">
+                  <div class="metric-col-label">Heart rate</div>
+                  <div class="side-val"><span id="v-hr">--</span><small>bpm</small></div>
+                </div>
+              </div>
+            </div>
+            <div class="zone-gauge" id="power-ind" data-state="" aria-live="polite">
+              <div class="zone-track">
+                <div class="zone-band" id="zone-band"></div>
+                <div class="zone-tick" id="zone-tick"></div>
+                <div class="zone-avg-pip" id="zone-avg-pip"></div>
+                <div class="zone-pip" id="zone-pip"></div>
+                <span class="zone-avg-label" id="zone-avg-label"></span>
+              </div>
+              <div class="zone-row">
+                <span class="zone-range" id="zone-range"></span>
+              </div>
+              <div class="zone-status">
+                <span class="zone-s-icon" id="power-ind-icon"></span>
+                <span class="zone-s-label" id="power-ind-label"></span>
+              </div>
+            </div>
+            <div class="iv-time-bar">
+              <div class="iv-time-fill" id="iv-time-fill"></div>
+              <span class="iv-time-label" id="iv-time-label"></span>
+            </div>
+            ${simMode ? `<div class="sim-drag">
+              <input type="range" id="sim-power-slider" min="0" max="${Math.round(ftp * 2.5)}" value="${Math.round(ftp)}" step="1" aria-label="Simulated power">
+              <div class="sim-drag-row">
+                <span class="sim-drag-label">Sim power</span>
+                <span class="sim-drag-val" id="sim-power-val">Auto</span>
+                <button class="btn sim-drag-auto" id="sim-power-auto">Auto</button>
+              </div>
+            </div>` : ''}
+            <div class="panel-actions">
+              <button class="btn big primary" id="btn-pause">Pause</button>
+              <button class="btn big" id="btn-skip">Skip interval</button>
+              <button class="btn big danger" id="btn-end">End ride</button>
+              <span class="keyhint"><kbd>Space</kbd> pause</span>
+            </div>
+            <div class="panel-bottom">
+              <div class="view-toggle">
+                <button class="view-btn active" id="btn-view-3s">3 s</button>
+                <button class="view-btn" id="btn-view-avg">avg</button>
+              </div>
+              <div class="difficulty-ctl" role="group" aria-label="Workout difficulty">
+                <span class="ed-field-label">Difficulty</span>
+                <button class="btn" id="btn-diff-down" aria-label="Decrease difficulty 5%">−5%</button>
+                <span class="diff-val" id="diff-val">${Math.round(session.difficulty * 100)}%</span>
+                <button class="btn" id="btn-diff-up" aria-label="Increase difficulty 5%">+5%</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ride-context">
+            <div class="workout-rail" id="workout-rail">
+              ${segs.map((seg, i) => {
+                const w = seg.kind === 'steady' ? seg.targetW
+                  : seg.kind === 'range' ? (seg.loW + seg.hiW) / 2
+                  : seg.kind === 'ramp' ? (seg.startW + seg.endW) / 2
+                  : 0;
+                const railColor = seg.kind === 'free' ? '#4b5563' : zoneColor(w / ftp);
+                const repTag = seg.repeatCount > 1 ? ` <span class="rail-rep">${seg.repeatIdx + 1}/${seg.repeatCount}</span>` : '';
+                return `<div class="rail-item" data-index="${i}" data-state="upcoming">
+                  <div class="rail-block" style="background:${railColor}"></div>
+                  <div class="rail-body">
+                    <span class="rail-name">${esc(seg.label)}${repTag}</span>
+                    <span class="rail-meta">${fmtTime(seg.durationSec)} · ${formatTarget(seg)}</span>
+                  </div>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+
+
+        <div class="modal-backdrop" id="pair-modal" hidden>
+          <div class="modal" role="dialog" aria-modal="true" aria-label="Pair devices">
+            <div class="modal-head">
+              <h3>Pair devices</h3>
+              <button class="btn" id="pair-close">Close</button>
+            </div>
+            <div class="connect-grid">
+              <button class="dev-tile" id="pair-power" type="button">
+                <span class="dev-icon">${ICONS.power}</span>
+                <span class="dev-body">
+                  <span class="dev-name">Power meter</span>
+                  <span class="dev-sub">SRAM AXS · Cycling Power</span>
+                  <span class="status" id="pair-status-power">${simMode ? 'Simulator running' : 'Not connected'}</span>
+                </span>
+                <span class="dev-cta">Pair</span>
+              </button>
+              <button class="dev-tile" id="pair-hr" type="button">
+                <span class="dev-icon">${ICONS.hr}</span>
+                <span class="dev-body">
+                  <span class="dev-name">Heart rate</span>
+                  <span class="dev-sub">Garmin strap · Heart Rate</span>
+                  <span class="status" id="pair-status-hr">${simMode ? 'Simulator running' : (hrSrc ? 'Connected' : 'Not connected')}</span>
+                </span>
+                <span class="dev-cta">Pair</span>
+              </button>
+            </div>
+            <p class="hint">Pairing mid-ride keeps the workout running. A new source replaces the old one.</p>
+          </div>
+        </div>
+      </section>`;
+
+    document.getElementById('btn-pause').addEventListener('click', () => {
+      if (!session) return;
+      if (session.state === 'running') {
+        session.pause();
+        showBanner('Paused.', {});
+      } else if (session.state === 'paused') {
+        session.resume();
+        hideBanner();
+      }
+      updateRideUI();
+    });
+
+    document.getElementById('btn-skip').addEventListener('click', () => {
+      if (!session) return;
+      session.skip();
+      if (session.state === 'finished') finishRide();
+    });
+
+    document.getElementById('btn-end').addEventListener('click', () => {
+      if (!session) return;
+      if (session.state !== 'finished' && !confirm('End the ride now?')) return;
+      finishRide();
+    });
+
+    const bump = (d) => {
+      if (!session) return;
+      session.setDifficulty(session.difficulty + d * DIFFICULTY_STEP);
+      railSig = -1;
+      updateRideUI();
+    };
+    document.getElementById('btn-diff-down').addEventListener('click', () => bump(-1));
+    document.getElementById('btn-diff-up').addEventListener('click', () => bump(1));
+
+    // Sim power slider — lives inside the power tile, only rendered in simMode
+    if (simMode) {
+      const slider = document.getElementById('sim-power-slider');
+      const valEl = document.getElementById('sim-power-val');
+      slider.addEventListener('input', () => {
+        const w = Number(slider.value);
+        if (powerSrc && powerSrc.setOverride) powerSrc.setOverride(w);
+        valEl.textContent = `${w} W`;
+      });
+      document.getElementById('sim-power-auto').addEventListener('click', () => {
+        if (powerSrc && powerSrc.clearOverride) powerSrc.clearOverride();
+        valEl.textContent = 'Auto';
+      });
+    }
+
+    // View mode toggle: 3s power vs interval average
+    document.getElementById('btn-view-3s').addEventListener('click', () => {
+      viewMode = '3s';
+      document.getElementById('btn-view-3s').classList.add('active');
+      document.getElementById('btn-view-avg').classList.remove('active');
+      indState = null; // force arrow refresh
+      updateRideUI();
+    });
+    document.getElementById('btn-view-avg').addEventListener('click', () => {
+      viewMode = 'avg';
+      document.getElementById('btn-view-avg').classList.add('active');
+      document.getElementById('btn-view-3s').classList.remove('active');
+      indState = null;
+      updateRideUI();
+    });
+
+    // Mid-ride pairing: the header pills open this dialog.
+    const pairModal = document.getElementById('pair-modal');
+    const pairStatus = (id, text, cls) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = text;
+      el.className = 'status' + (cls ? ' ' + cls : '');
+    };
+    document.getElementById('pair-close').addEventListener('click', () => { pairModal.hidden = true; });
+    pairModal.addEventListener('click', (e) => { if (e.target === pairModal) pairModal.hidden = true; });
+    document.getElementById('pill-pwr').addEventListener('click', () => { pairModal.hidden = false; });
+    document.getElementById('pill-hr').addEventListener('click', () => { pairModal.hidden = false; });
+
+    document.getElementById('pair-power').addEventListener('click', async () => {
+      pairStatus('pair-status-power', 'Choose your meter in the browser dialog...', '');
+      try {
+        const src = await connectPowerMeter();
+        if (simMode && powerSrc && powerSrc.disconnect) { try { powerSrc.disconnect(); } catch (e) { /* ignore */ } }
+        simMode = false;
+        powerSrc = src;
+        subscribePower(src, (msg) => session.onPower(msg));
+        src.onDisconnect(() => {
+          if (!session || session.state === 'finished') return;
+          if (session.state === 'running') session.pause();
+          setPill('pill-pwr', 'Power lost', 'warn');
+          showBanner('Power meter disconnected. Ride paused.', { reconnect: true });
+          log('ride.power_lost', {});
+        });
+        setPill('pill-pwr', 'Power connected', 'ok');
+        pairStatus('pair-status-power', `Connected: ${src.name}`, 'ok');
+        log('ride.power_paired_live', { name: src.name });
+        if (session.state === 'paused') showBanner('Power connected. Press Resume to keep riding.');
+      } catch (err) {
+        pairStatus('pair-status-power', describeBleError(err), 'err');
+      }
+    });
+
+    document.getElementById('pair-hr').addEventListener('click', async () => {
+      pairStatus('pair-status-hr', 'Choose your strap in the browser dialog...', '');
+      try {
+        const src = await connectHeartRate();
+        hrSrc = src;
+        subscribeHr(src, (msg) => session.onHr(msg));
+        src.onDisconnect(() => {
+          setPill('pill-hr', 'HR lost', 'warn');
+          log('ride.hr_lost', {});
+        });
+        setPill('pill-hr', 'HR connected', 'ok');
+        pairStatus('pair-status-hr', `Connected: ${src.name}`, 'ok');
+        log('ride.hr_paired_live', { name: src.name });
+      } catch (err) {
+        pairStatus('pair-status-hr', describeBleError(err), 'err');
+      }
+    });
+  }
+
+  // Space toggles pause/resume while the ride screen is up.
+  function onKeydown(e) {
+    if (e.key === 'Escape') {
+      const m = document.getElementById('pair-modal');
+      if (m && !m.hidden) { m.hidden = true; return; }
+    }
+    if (e.code !== 'Space') return;
+    if (!session || !document.querySelector('.screen-ride')) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
+    e.preventDefault();
+    if (session.state === 'running') {
+      session.pause();
+      showBanner('Paused.', {});
+    } else if (session.state === 'paused') {
+      session.resume();
+      hideBanner();
+    }
+    updateRideUI();
+  }
+  document.addEventListener('keydown', onKeydown);
+
+  function setPill(id, text, cls) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'pill' + (cls ? ' ' + cls : '');
+  }
+
+  function showBanner(text, { reconnect = false } = {}) {
+    const b = document.getElementById('banner');
+    if (!b) return;
+    b.hidden = false;
+    b.innerHTML = `<span>${esc(text)}</span>`;
+    if (reconnect) {
+      const rb = document.createElement('button');
+      rb.className = 'btn';
+      rb.textContent = 'Reconnect power';
+      rb.addEventListener('click', async () => {
+        rb.disabled = true;
+        try {
+          const src = await connectPowerMeter();
+          powerSrc = src;
+          subscribePower(src, (msg) => session.onPower(msg));
+          src.onDisconnect(() => {
+            if (!session || session.state === 'finished') return;
+            if (session.state === 'running') session.pause();
+            setPill('pill-pwr', 'Power lost', 'warn');
+            showBanner('Power meter disconnected. Ride paused.', { reconnect: true });
+          });
+          setPill('pill-pwr', 'Power connected', 'ok');
+          showBanner('Power reconnected. Press Resume to keep riding.', { reconnect: false });
+          log('ride.power_reconnected', { name: src.name });
+        } catch (err) {
+          showBanner(describeBleError(err), { reconnect: true });
+        }
+      });
+      b.appendChild(rb);
+    }
+    if (session && session.state === 'paused') {
+      const res = document.createElement('button');
+      res.className = 'btn primary';
+      res.textContent = 'Resume';
+      res.addEventListener('click', () => {
+        if (session.state === 'paused') session.resume();
+        hideBanner();
+        updateRideUI();
+      });
+      b.appendChild(res);
+    }
+  }
+
+  function hideBanner() {
+    const b = document.getElementById('banner');
+    if (b) { b.hidden = true; b.innerHTML = ''; }
+  }
+
+  function onTimer() {
+    if (!session) return;
+    if (session.state === 'running') {
+      const res = session.tick();
+      if (res.done) { finishRide(); return; }
+    }
+    updateRideUI();
+  }
+
+  function updateRideUI() {
+    const s = session.snapshot();
+    const seg = s.segment;
+    if (!seg) return;
+    const free = seg.kind === 'free';
+    const targetNow = targetAt(seg, s.elapsed);
+
+    document.getElementById('clock-elapsed').textContent = fmtTime(s.elapsed);
+    document.getElementById('diff-val').textContent = `${Math.round(session.difficulty * 100)}%`;
+
+    // Interval time bar.
+    const timePct = Math.min(100, (s.segElapsed / seg.durationSec) * 100);
+    document.getElementById('iv-time-fill').style.width = `${timePct.toFixed(1)}%`;
+    document.getElementById('iv-time-label').textContent = fmtTime(Math.ceil(s.segRemaining));
+
+    const iv = intervalSummary(seg, s.samples.filter((smp) => smp.t >= seg.startSec));
+    // When sim override is active use that value directly — bypasses 3s lag for instant feedback.
+    const simOverride = simMode && powerSrc ? powerSrc.getOverride() : null;
+    const p3 = simOverride != null ? simOverride
+      : (s.live.power3s != null ? s.live.power3s : s.live.power);
+    // activeVal is what drives the big number and the state arrows.
+    const activeVal = (viewMode === 'avg' && iv.avgPower != null) ? iv.avgPower : p3;
+    // One state drives every color cue. Free ride is always green — any power is valid.
+    let wantState = '';
+    if (free) {
+      wantState = 'in';
+    } else if (activeVal != null && targetNow != null) {
+      if (inBand(activeVal, seg, s.elapsed, 5)) wantState = 'in';
+      else if (activeVal > targetNow) wantState = 'over';
+      else wantState = 'under';
+    }
+    // Slider always tracks 3s power regardless of view mode.
+    if (simMode && simOverride == null) {
+      const sl = document.getElementById('sim-power-slider');
+      if (sl && p3 != null) sl.value = p3;
+    }
+
+    document.getElementById('v-3s').textContent = activeVal != null ? activeVal : '--';
+    const tileEl = document.getElementById('tile-3s');
+    tileEl.classList.remove('in', 'near', 'off');
+    if (wantState === 'in') tileEl.classList.add('in');
+    else if (wantState === 'under') tileEl.classList.add('near');
+    else if (wantState === 'over') tileEl.classList.add('off');
+
+    // Keep arrow centered under the power column; stop above panel-actions.
+    const statusEl = tileEl.querySelector('.zone-status');
+    const pwrEl = tileEl.querySelector('.pwr-primary');
+    if (statusEl && pwrEl) {
+      const tRect = tileEl.getBoundingClientRect();
+      const pRect = pwrEl.getBoundingClientRect();
+      const panelActEl = tileEl.querySelector('.panel-actions');
+      const bottomReserve = panelActEl
+        ? Math.max(0, tRect.bottom - panelActEl.getBoundingClientRect().top)
+        : 0;
+      statusEl.style.left = `${pRect.left - tRect.left}px`;
+      statusEl.style.width = `${pRect.width}px`;
+      statusEl.style.top = `${pRect.bottom - tRect.top + 8}px`;
+      statusEl.style.bottom = `${bottomReserve}px`;
+    }
+
+    // Zone gauge: target band + current power pip.
+    const gaugeEl = document.getElementById('power-ind');
+    if (free || targetNow == null) {
+      if (wantState !== indState) {
+        indState = wantState;
+        gaugeEl.dataset.state = '';
+        document.getElementById('power-ind-icon').innerHTML = '';
+        document.getElementById('power-ind-label').textContent = '';
+        const lbl = document.getElementById('zone-avg-label');
+        if (lbl) lbl.style.visibility = 'hidden';
+      }
+    } else {
+      // Band edges: use explicit range for range segments, ±5% for steady/ramp.
+      let lo, hi;
+      if (seg.kind === 'range') {
+        lo = seg.loW;
+        hi = seg.hiW;
+      } else {
+        lo = Math.round(targetNow * 0.95);
+        hi = Math.round(targetNow * 1.05);
+      }
+      const barMax = hi * 1.4;
+      const pct = (w) => `${Math.min(100, Math.max(0, (w / barMax) * 100)).toFixed(1)}%`;
+
+      document.getElementById('zone-band').style.left = pct(lo);
+      document.getElementById('zone-band').style.width = `${((hi - lo) / barMax * 100).toFixed(1)}%`;
+      document.getElementById('zone-tick').style.left = pct(targetNow);
+      // Round pip = primary (activeVal); diamond pip = secondary (the other one).
+      const primaryVal = activeVal;
+      const secondaryVal = viewMode === 'avg' ? p3 : iv.avgPower;
+      const pip = document.getElementById('zone-pip');
+      if (primaryVal != null) {
+        pip.style.left = pct(primaryVal);
+        pip.style.visibility = 'visible';
+      } else {
+        pip.style.visibility = 'hidden';
+      }
+      const avgPip = document.getElementById('zone-avg-pip');
+      if (avgPip) {
+        if (secondaryVal != null) {
+          avgPip.style.left = pct(secondaryVal);
+          avgPip.style.visibility = 'visible';
+        } else {
+          avgPip.style.visibility = 'hidden';
+        }
+      }
+      const avgLabelEl = document.getElementById('zone-avg-label');
+      if (avgLabelEl) {
+        if (iv.avgPower != null) {
+          avgLabelEl.style.left = pct(iv.avgPower);
+          avgLabelEl.textContent = `${iv.avgPower} W avg`;
+          avgLabelEl.style.visibility = 'visible';
+        } else {
+          avgLabelEl.style.visibility = 'hidden';
+        }
+      }
+
+      const rangeEl = document.getElementById('zone-range');
+      rangeEl.textContent = `${lo}–${hi} W`;
+      rangeEl.style.left = pct((lo + hi) / 2);
+
+      // Status text updates only on state change.
+      if (wantState !== indState) {
+        indState = wantState;
+        gaugeEl.dataset.state = wantState;
+        document.getElementById('power-ind-icon').innerHTML =
+          wantState === 'over' ? ARROW_DOWN : wantState === 'under' ? ARROW_UP : '';
+      }
+    }
+
+    document.getElementById('v-hr').textContent = s.live.hr != null ? s.live.hr : '--';
+    document.getElementById('v-cad').textContent = s.live.cadence != null ? s.live.cadence : '--';
+
+    const pauseBtn = document.getElementById('btn-pause');
+    if (pauseBtn) pauseBtn.textContent = s.state === 'paused' ? 'Resume' : 'Pause';
+
+    // Workout rail: mark done/active/upcoming; refresh target text when difficulty changes.
+    session.segments.forEach((seg, i) => {
+      const el = document.querySelector(`.rail-item[data-index="${i}"]`);
+      if (!el) return;
+      el.dataset.state = i < s.segIndex ? 'done' : i === s.segIndex ? 'active' : 'upcoming';
+    });
+    if (session.difficulty !== diffSig) {
+      diffSig = session.difficulty;
+      session.segments.forEach((seg, i) => {
+        const meta = document.querySelector(`.rail-item[data-index="${i}"] .rail-meta`);
+        if (meta) meta.textContent = `${fmtTime(seg.durationSec)} · ${formatTarget(seg)}`;
+      });
+    }
+    if (s.segIndex !== railSig) {
+      railSig = s.segIndex;
+      const active = document.querySelector('.rail-item[data-state="active"]');
+      if (active) active.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+
+  function finishRide() {
+    if (timer) { clearInterval(timer); timer = null; }
+    document.removeEventListener('keydown', onKeydown);
+    const ride = session.ride || session.finish();
+    try { if (powerSrc) powerSrc.disconnect(); } catch (e) { /* ignore */ }
+    try { if (hrSrc && hrSrc !== powerSrc) hrSrc.disconnect(); } catch (e) { /* ignore */ }
+    session = null;
+    saveRide(ride);
+    log('ride.finished', { workout: workout.name, durationSec: ride.durationSec, difficulty: ride.difficulty });
+    onFinished(ride);
+  }
+
+  renderConnect();
+}
