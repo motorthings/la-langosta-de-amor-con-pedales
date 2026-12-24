@@ -1,7 +1,7 @@
 // Router + workout library screen.
 
 import {
-  loadWorkouts, saveWorkout, deleteWorkout, duplicateWorkout, uid, getFtp, setFtp,
+  loadWorkouts, saveWorkouts, saveWorkout, deleteWorkout, duplicateWorkout, uid, getFtp, setFtp,
   expandWorkout, workoutDuration,
 } from './workouts.js';
 import { renderEditor } from './editor.js';
@@ -21,6 +21,16 @@ function showLibrary() {
   const ftp = getFtp();
   const workouts = loadWorkouts();
 
+  const justRideCard = `
+    <article class="workout-card just-ride-card">
+      <h3>Just Ride</h3>
+      <div class="meta">Free ride · no target · record everything</div>
+      <div class="thumb just-ride-thumb" aria-hidden="true"></div>
+      <div class="card-actions">
+        <button class="btn primary" id="btn-just-ride">Ride</button>
+      </div>
+    </article>`;
+
   const cards = workouts
     .map((w) => {
       const segs = expandWorkout(w, ftp);
@@ -28,7 +38,10 @@ function showLibrary() {
       const peak = segs.reduce((m, s) => Math.max(m, segmentPeakW(s)), 0);
       const diff = Math.round((w.difficulty != null ? w.difficulty : 1) * 100);
       return `
-        <article class="workout-card" data-id="${esc(w.id)}">
+        <article class="workout-card" data-id="${esc(w.id)}" draggable="true">
+          <div class="drag-handle" aria-hidden="true">
+            <svg viewBox="0 0 16 24" fill="currentColor"><circle cx="5" cy="6" r="1.8"/><circle cx="11" cy="6" r="1.8"/><circle cx="5" cy="12" r="1.8"/><circle cx="11" cy="12" r="1.8"/><circle cx="5" cy="18" r="1.8"/><circle cx="11" cy="18" r="1.8"/></svg>
+          </div>
           <h3>${esc(w.name)}</h3>
           <div class="meta">${fmtTime(dur)} · ${segs.length} interval${segs.length === 1 ? '' : 's'} · peak ${peak} W${diff !== 100 ? ` · difficulty ${diff}%` : ''}</div>
           <div class="thumb">${profileSvg(segs, { ftp, height: 170 })}</div>
@@ -53,9 +66,7 @@ function showLibrary() {
         </label>
         <button id="new-workout" class="btn primary">+ New workout</button>
       </div>
-      ${workouts.length
-        ? `<div class="workout-grid">${cards}</div>`
-        : `<div class="empty">No workouts yet. Create one to get started.</div>`}
+      <div class="workout-grid">${justRideCard}${cards}</div>
     </section>`;
 
   document.getElementById('ftp-input').addEventListener('change', (e) => {
@@ -65,6 +76,16 @@ function showLibrary() {
       log('ftp.changed', { ftp: Math.round(v) });
       showLibrary();
     }
+  });
+
+  document.getElementById('btn-just-ride').addEventListener('click', () => {
+    showRide({
+      id: uid(),
+      name: 'Free Ride',
+      justRide: true,
+      difficulty: 1,
+      items: [{ label: 'Free ride', durationSec: 36000, target: { kind: 'free' } }],
+    });
   });
 
   document.getElementById('new-workout').addEventListener('click', () => {
@@ -79,6 +100,8 @@ function showLibrary() {
       ],
     }, true);
   });
+
+  let dragSrcId = null;
 
   root.querySelectorAll('.workout-card').forEach((card) => {
     const id = card.dataset.id;
@@ -106,6 +129,42 @@ function showLibrary() {
         log('workout.deleted', { id, name: w.name });
         showLibrary();
       }
+    });
+
+    // Drag-to-reorder
+    card.addEventListener('dragstart', (e) => {
+      dragSrcId = id;
+      e.dataTransfer.effectAllowed = 'move';
+      requestAnimationFrame(() => card.classList.add('dragging'));
+    });
+    card.addEventListener('dragend', () => {
+      card.classList.remove('dragging');
+      root.querySelectorAll('.workout-card.drag-over').forEach((c) => c.classList.remove('drag-over'));
+      dragSrcId = null;
+    });
+    card.addEventListener('dragover', (e) => {
+      if (!dragSrcId || dragSrcId === id) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      root.querySelectorAll('.workout-card.drag-over').forEach((c) => c.classList.remove('drag-over'));
+      card.classList.add('drag-over');
+    });
+    card.addEventListener('dragleave', (e) => {
+      if (!card.contains(e.relatedTarget)) card.classList.remove('drag-over');
+    });
+    card.addEventListener('drop', (e) => {
+      e.preventDefault();
+      if (!dragSrcId || dragSrcId === id) return;
+      const list = loadWorkouts();
+      const fromIdx = list.findIndex((w) => w.id === dragSrcId);
+      const toIdx = list.findIndex((w) => w.id === id);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const [moved] = list.splice(fromIdx, 1);
+      list.splice(toIdx, 0, moved);
+      saveWorkouts(list);
+      log('workout.reordered', { id: dragSrcId, from: fromIdx, to: toIdx });
+      dragSrcId = null;
+      showLibrary();
     });
   });
 }

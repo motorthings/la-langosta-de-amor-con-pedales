@@ -176,7 +176,7 @@ export function renderSummary(root, ride, { onBack }) {
       </table>
 
       <div class="actions-row">
-        <button class="btn" id="sum-tcx">Export TCX</button>
+        <button class="btn primary" id="sum-tcx">Export TCX → Garmin</button>
         <button class="btn" id="sum-json">Export JSON</button>
       </div>
     </section>`;
@@ -185,6 +185,8 @@ export function renderSummary(root, ride, { onBack }) {
   document.getElementById('sum-tcx').addEventListener('click', () => {
     download(`${slug(ride.workoutName)}-${dateStamp(ride.date)}.tcx`, buildTcx(ride), 'application/vnd.garmin.tcx+xml');
     log('ride.exported', { id: ride.id, format: 'tcx' });
+    // Open Garmin Connect upload page so user can drag the downloaded file straight in.
+    window.open('https://connect.garmin.com/modern/import-data', '_blank', 'noopener');
   });
   document.getElementById('sum-json').addEventListener('click', () => {
     download(`${slug(ride.workoutName)}-${dateStamp(ride.date)}.json`, JSON.stringify(ride, null, 1), 'application/json');

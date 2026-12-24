@@ -39,6 +39,7 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
   let diffSig = -1;
   let indState = null;
   let viewMode = '3s'; // '3s' | 'avg'
+  const jr = !!workout.justRide;
 
   // Sources expose either onPower/onHr (simulator) or onMeasurement (BLE).
   function subscribePower(src, cb) {
@@ -204,14 +205,17 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
 
   function renderRide() {
     root.innerHTML = `
-      <section class="screen screen-ride">
+      <section class="screen screen-ride${jr ? ' just-ride' : ''}">
         <header class="ride-head">
           <div class="ride-title">
             <h2>${esc(workout.name)}</h2>
             <button class="pill ok" id="pill-pwr" type="button" title="Pair devices">${simMode ? 'Simulator' : 'Power connected'}</button>
             <button class="pill" id="pill-hr" type="button" title="Pair devices">${simMode ? 'Simulator HR' : (hrSrc ? 'HR connected' : 'No HR')}</button>
           </div>
-          <div class="ride-clock"><span id="clock-elapsed">00:00</span><span class="dim"> / </span><span id="clock-total">${fmtTime(totalSec)}</span></div>
+          ${jr
+            ? `<div class="ride-clock"><span id="clock-elapsed">00:00</span></div>`
+            : `<div class="ride-clock"><span id="clock-elapsed">00:00</span><span class="dim"> / </span><span id="clock-total">${fmtTime(totalSec)}</span></div>`
+          }
         </header>
 
         <div class="banner" id="banner" hidden></div>
@@ -238,6 +242,17 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
                 </div>
               </div>
             </div>
+            ${jr ? `
+            <div class="jr-stats">
+              <div class="jr-stat">
+                <div class="jr-label">Avg power</div>
+                <div class="jr-val"><span id="jr-avg">--</span><small> W</small></div>
+              </div>
+              <div class="jr-stat">
+                <div class="jr-label">Est. load</div>
+                <div class="jr-val"><span id="jr-tss">--</span><small> TSS</small></div>
+              </div>
+            </div>` : `
             <div class="zone-gauge" id="power-ind" data-state="" aria-live="polite">
               <div class="zone-track">
                 <div class="zone-band" id="zone-band"></div>
@@ -253,10 +268,10 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
                 <span class="zone-s-icon" id="power-ind-icon"></span>
                 <span class="zone-s-label" id="power-ind-label"></span>
               </div>
-            </div>
+            </div>`}
             <div class="iv-time-bar">
               <div class="iv-time-fill" id="iv-time-fill"></div>
-              <span class="iv-time-label" id="iv-time-label"></span>
+              ${jr ? '' : '<span class="iv-time-label" id="iv-time-label"></span>'}
             </div>
             ${simMode ? `<div class="sim-drag">
               <input type="range" id="sim-power-slider" min="0" max="${Math.round(ftp * 2.5)}" value="${Math.round(ftp)}" step="1" aria-label="Simulated power">
@@ -268,10 +283,11 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
             </div>` : ''}
             <div class="panel-actions">
               <button class="btn big primary" id="btn-pause">Pause</button>
-              <button class="btn big" id="btn-skip">Skip interval</button>
+              ${jr ? '' : '<button class="btn big" id="btn-skip">Skip interval</button>'}
               <button class="btn big danger" id="btn-end">End ride</button>
               <span class="keyhint"><kbd>Space</kbd> pause</span>
             </div>
+            ${jr ? '' : `
             <div class="panel-bottom">
               <div class="view-toggle">
                 <button class="view-btn active" id="btn-view-3s">3 s</button>
@@ -283,9 +299,10 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
                 <span class="diff-val" id="diff-val">${Math.round(session.difficulty * 100)}%</span>
                 <button class="btn" id="btn-diff-up" aria-label="Increase difficulty 5%">+5%</button>
               </div>
-            </div>
+            </div>`}
           </div>
 
+          ${jr ? '' : `
           <div class="ride-context">
             <div class="workout-rail" id="workout-rail">
               ${segs.map((seg, i) => {
@@ -304,7 +321,7 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
                 </div>`;
               }).join('')}
             </div>
-          </div>
+          </div>`}
         </div>
 
 
@@ -351,7 +368,8 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
       updateRideUI();
     });
 
-    document.getElementById('btn-skip').addEventListener('click', () => {
+    const skipBtn = document.getElementById('btn-skip');
+    if (skipBtn) skipBtn.addEventListener('click', () => {
       if (!session) return;
       session.skip();
       if (session.state === 'finished') finishRide();
@@ -369,8 +387,10 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
       railSig = -1;
       updateRideUI();
     };
-    document.getElementById('btn-diff-down').addEventListener('click', () => bump(-1));
-    document.getElementById('btn-diff-up').addEventListener('click', () => bump(1));
+    const diffDown = document.getElementById('btn-diff-down');
+    const diffUp = document.getElementById('btn-diff-up');
+    if (diffDown) diffDown.addEventListener('click', () => bump(-1));
+    if (diffUp) diffUp.addEventListener('click', () => bump(1));
 
     // Sim power slider — lives inside the power tile, only rendered in simMode
     if (simMode) {
@@ -387,18 +407,20 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
       });
     }
 
-    // View mode toggle: 3s power vs interval average
-    document.getElementById('btn-view-3s').addEventListener('click', () => {
+    // View mode toggle: 3s power vs interval average (not shown in Just Ride mode)
+    const view3sBtn = document.getElementById('btn-view-3s');
+    const viewAvgBtn = document.getElementById('btn-view-avg');
+    if (view3sBtn) view3sBtn.addEventListener('click', () => {
       viewMode = '3s';
-      document.getElementById('btn-view-3s').classList.add('active');
-      document.getElementById('btn-view-avg').classList.remove('active');
-      indState = null; // force arrow refresh
+      view3sBtn.classList.add('active');
+      viewAvgBtn.classList.remove('active');
+      indState = null;
       updateRideUI();
     });
-    document.getElementById('btn-view-avg').addEventListener('click', () => {
+    if (viewAvgBtn) viewAvgBtn.addEventListener('click', () => {
       viewMode = 'avg';
-      document.getElementById('btn-view-avg').classList.add('active');
-      document.getElementById('btn-view-3s').classList.remove('active');
+      viewAvgBtn.classList.add('active');
+      view3sBtn.classList.remove('active');
       indState = null;
       updateRideUI();
     });
@@ -687,17 +709,34 @@ export function renderRideScreen(root, workout, { onExit, onFinished }) {
       if (!el) return;
       el.dataset.state = i < s.segIndex ? 'done' : i === s.segIndex ? 'active' : 'upcoming';
     });
-    if (session.difficulty !== diffSig) {
-      diffSig = session.difficulty;
-      session.segments.forEach((seg, i) => {
-        const meta = document.querySelector(`.rail-item[data-index="${i}"] .rail-meta`);
-        if (meta) meta.textContent = `${fmtTime(seg.durationSec)} · ${formatTarget(seg)}`;
-      });
+    if (!jr) {
+      if (session.difficulty !== diffSig) {
+        diffSig = session.difficulty;
+        session.segments.forEach((seg, i) => {
+          const meta = document.querySelector(`.rail-item[data-index="${i}"] .rail-meta`);
+          if (meta) meta.textContent = `${fmtTime(seg.durationSec)} · ${formatTarget(seg)}`;
+        });
+      }
+      if (s.segIndex !== railSig) {
+        railSig = s.segIndex;
+        const active = document.querySelector('.rail-item[data-state="active"]');
+        if (active) active.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
     }
-    if (s.segIndex !== railSig) {
-      railSig = s.segIndex;
-      const active = document.querySelector('.rail-item[data-state="active"]');
-      if (active) active.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
+    // Just Ride: show running avg and estimated TSS.
+    if (jr) {
+      const avgEl = document.getElementById('jr-avg');
+      const tssEl = document.getElementById('jr-tss');
+      if (avgEl) avgEl.textContent = iv.avgPower != null ? iv.avgPower : '--';
+      if (tssEl) {
+        if (iv.avgPower != null && ftp > 0 && s.elapsed >= 10) {
+          const IF_est = iv.avgPower / ftp;
+          tssEl.textContent = Math.round((s.elapsed / 3600) * IF_est * IF_est * 100);
+        } else {
+          tssEl.textContent = '--';
+        }
+      }
     }
   }
 
