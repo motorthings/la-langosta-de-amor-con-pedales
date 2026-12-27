@@ -534,8 +534,8 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
 }
 
 /* Just Ride: scale up all display metrics */
-.screen-ride.just-ride .pwr-val { font-size: clamp(150px, 28vh, 380px); }
-.screen-ride.just-ride .pwr-val small { font-size: clamp(28px, 3.6vh, 56px); }
+.screen-ride.just-ride .pwr-val { font-size: clamp(195px, 36vh, 494px); }
+.screen-ride.just-ride .pwr-val small { font-size: clamp(36px, 4.7vh, 73px); }
 .screen-ride.just-ride .side-val { font-size: clamp(90px, 17vh, 240px); }
 .screen-ride.just-ride .side-val small { font-size: clamp(22px, 2.8vh, 42px); }
 .screen-ride.just-ride .side-icon { width: 80px; height: 80px; }
@@ -568,8 +568,8 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
   border-radius: 10px;
   padding: 10px 16px 10px 12px;
 }
-.screen-ride .pwr-val { font-size: clamp(120px, 22vh, 300px); }
-.screen-ride .pwr-val small { font-size: clamp(20px, 2.8vh, 42px); }
+.screen-ride .pwr-val { font-size: clamp(156px, 29vh, 390px); }
+.screen-ride .pwr-val small { font-size: clamp(26px, 3.6vh, 55px); }
 .screen-ride .metric-col-label { font-size: 20px; }
 .screen-ride .side-val { font-size: clamp(72px, 14vh, 190px); }
 .screen-ride .side-val small { font-size: clamp(18px, 2.2vh, 32px); }
@@ -578,12 +578,12 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
 .screen-ride .hero-power .zone-track { height: clamp(50px, 7vh, 100px); }
 .screen-ride .hero-power .zone-pip { width: 36px; height: 36px; margin-top: -18px; margin-left: -18px; }
 .screen-ride .hero-power .zone-avg-pip { width: 22px; height: 22px; margin-top: -11px; margin-left: -11px; }
-.screen-ride .hero-power .zone-range { font-size: 15px; }
+.screen-ride .hero-power .zone-range { font-size: 45px; }
 .screen-ride .iv-time-label { font-size: 18px; }
 .screen-ride .hero-power:not(:has(.sim-drag)) .zone-track { height: clamp(60px, 9vh, 130px); }
 .screen-ride .hero-power:not(:has(.sim-drag)) .zone-pip { width: 44px; height: 44px; margin-top: -22px; margin-left: -22px; }
 .screen-ride .hero-power:not(:has(.sim-drag)) .zone-avg-pip { width: 26px; height: 26px; margin-top: -13px; margin-left: -13px; }
-.screen-ride .hero-power:not(:has(.sim-drag)) .iv-time-bar { height: clamp(24px, 3.5vh, 48px); }
+.screen-ride .hero-power:not(:has(.sim-drag)) .iv-time-bar { height: clamp(48px, 7vh, 96px); }
 .screen-ride .ctx-interval .iv-name { font-size: 26px; }
 .screen-ride .ctx-interval .iv-target { font-size: 44px; }
 .screen-ride .rail-name { font-size: 14px; }
@@ -656,7 +656,9 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
   font-weight: 600;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
 }
+.banner > * { pointer-events: auto; }
 
 .interval-band {
   display: flex;
@@ -791,6 +793,38 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   width: 100%;
 }
+
+.panel-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.panel-controls-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.panel-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.panel-keyhint {
+  padding: 6px 0 2px;
+}
+.panel-controls .difficulty-ctl {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 5px 10px;
+}
+.panel-controls .difficulty-ctl .btn { padding: 12px 24px; font-size: 17px; }
 
 .panel-bottom {
   display: flex;
@@ -1129,7 +1163,7 @@ table.intervals .neg { color: var(--amber); }
   z-index: 3;
   line-height: 1;
 }
-.screen-ride .zone-avg-label { font-size: 13px; top: 6px; }
+.screen-ride .zone-avg-label { font-size: 39px; top: 6px; }
 
 .zone-row {
   position: relative;
@@ -1376,9 +1410,9 @@ button.pill:hover { filter: brightness(1.25); border-color: var(--accent); }
 
 .iv-time-bar {
   position: relative;
-  height: 32px;
+  height: 64px;
   background: rgba(255, 255, 255, 0.06);
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
   margin-top: 16px;
   display: flex;
@@ -1397,7 +1431,7 @@ button.pill:hover { filter: brightness(1.25); border-color: var(--accent); }
   z-index: 1;
   width: 100%;
   text-align: center;
-  font-size: 15px;
+  font-size: 24px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: var(--text);
@@ -1552,7 +1586,7 @@ button.pill:hover { filter: brightness(1.25); border-color: var(--accent); }
 
 /* Zone labels under power / HR */
 .metric-zone-label {
-  font-size: clamp(11px, 1.3vh, 15px);
+  font-size: clamp(33px, 3.9vh, 45px);
   font-weight: 700;
   letter-spacing: 0.07em;
   text-transform: uppercase;

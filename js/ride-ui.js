@@ -471,7 +471,7 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
   function attachFtmsMidRide(src) {
     ftmsSrc = src;
     if (!jr && !document.getElementById('btn-erg')) {
-      const panelBottom = document.querySelector('.panel-bottom');
+      const panelBottom = document.querySelector('.panel-controls-left') || document.querySelector('.panel-bottom');
       if (panelBottom) {
         const div = document.createElement('div');
         div.className = 'roller-ctl';
@@ -671,41 +671,50 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
                 <button class="btn sim-drag-auto" id="sim-power-auto">Auto</button>
               </div>
             </div>` : ''}
+            ${jr ? `
             <div class="panel-actions">
               <button class="btn big primary" id="btn-pause">Pause</button>
-              ${jr ? '' : '<button class="btn big" id="btn-skip">Skip interval</button>'}
-              <span class="keyhint"><kbd>Space</kbd> pause</span>
               <span style="flex:1"></span>
               <button class="btn big danger" id="btn-end">End ride</button>
             </div>
-            ${jr ? '' : `
-            <div class="panel-bottom">
-              <div class="view-toggle">
-                <button class="view-btn active" id="btn-view-3s">3 s</button>
-                <button class="view-btn" id="btn-view-avg">avg</button>
-              </div>
-              <div class="difficulty-ctl" role="group" aria-label="Workout difficulty">
-                <span class="ed-field-label">Difficulty</span>
-                <button class="btn" id="btn-diff-down" aria-label="Decrease difficulty 5%">−5%</button>
-                <span class="diff-val" id="diff-val">${Math.round(session.difficulty * 100)}%</span>
-                <button class="btn" id="btn-diff-up" aria-label="Increase difficulty 5%">+5%</button>
-              </div>
-              ${ftmsSrc ? `
-              <div class="roller-ctl">
+            <div class="panel-keyhint"><span class="keyhint"><kbd>Space</kbd> pause</span></div>
+            ` : `
+            <div class="panel-controls">
+              <div class="panel-controls-left">
                 <div class="view-toggle">
-                  <button class="view-btn active" id="btn-roller-erg">ERG</button>
-                  <button class="view-btn" id="btn-roller-incline">Incline</button>
+                  <button class="view-btn active" id="btn-view-3s">3 s</button>
+                  <button class="view-btn" id="btn-view-avg">avg</button>
                 </div>
-                <div id="roller-erg-ctrl" class="roller-mode-ctrl">
-                  <button class="btn big ok" id="btn-erg">ERG on</button>
+                <div class="difficulty-ctl" role="group" aria-label="Workout difficulty">
+                  <span class="ed-field-label">Difficulty</span>
+                  <button class="btn" id="btn-diff-down" aria-label="Decrease difficulty 5%">−5%</button>
+                  <span class="diff-val" id="diff-val">${Math.round(session.difficulty * 100)}%</span>
+                  <button class="btn" id="btn-diff-up" aria-label="Increase difficulty 5%">+5%</button>
                 </div>
-                <div id="roller-incline-ctrl" class="roller-mode-ctrl" hidden>
-                  <button class="btn" id="btn-incline-down" aria-label="Decrease incline">−</button>
-                  <span class="diff-val" id="incline-val">0.0%</span>
-                  <button class="btn" id="btn-incline-up" aria-label="Increase incline">+</button>
-                </div>
-              </div>` : ''}
-            </div>`}
+                ${ftmsSrc ? `
+                <div class="roller-ctl">
+                  <div class="view-toggle">
+                    <button class="view-btn active" id="btn-roller-erg">ERG</button>
+                    <button class="view-btn" id="btn-roller-incline">Incline</button>
+                  </div>
+                  <div id="roller-erg-ctrl" class="roller-mode-ctrl">
+                    <button class="btn big ok" id="btn-erg">ERG on</button>
+                  </div>
+                  <div id="roller-incline-ctrl" class="roller-mode-ctrl" hidden>
+                    <button class="btn" id="btn-incline-down" aria-label="Decrease incline">−</button>
+                    <span class="diff-val" id="incline-val">0.0%</span>
+                    <button class="btn" id="btn-incline-up" aria-label="Increase incline">+</button>
+                  </div>
+                </div>` : ''}
+              </div>
+              <div class="panel-controls-right">
+                <button class="btn big primary" id="btn-pause">Pause</button>
+                <button class="btn big" id="btn-skip">Skip interval</button>
+                <button class="btn big danger" id="btn-end">End ride</button>
+              </div>
+            </div>
+            <div class="panel-keyhint"><span class="keyhint"><kbd>Space</kbd> pause</span></div>
+            `}
           </div>
 
           ${jr ? '' : `
