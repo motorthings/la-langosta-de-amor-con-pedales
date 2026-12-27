@@ -583,7 +583,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
 .screen-ride .hero-power:not(:has(.sim-drag)) .zone-track { height: clamp(60px, 9vh, 130px); }
 .screen-ride .hero-power:not(:has(.sim-drag)) .zone-pip { width: 44px; height: 44px; margin-top: -22px; margin-left: -22px; }
 .screen-ride .hero-power:not(:has(.sim-drag)) .zone-avg-pip { width: 26px; height: 26px; margin-top: -13px; margin-left: -13px; }
-.screen-ride .hero-power:not(:has(.sim-drag)) .iv-time-bar { height: clamp(48px, 7vh, 96px); }
+.screen-ride .hero-power:not(:has(.sim-drag)) .iv-time-bar { height: clamp(72px, 10.5vh, 144px); }
 .screen-ride .ctx-interval .iv-name { font-size: 26px; }
 .screen-ride .ctx-interval .iv-target { font-size: 44px; }
 .screen-ride .rail-name { font-size: 14px; }
@@ -812,8 +812,12 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
 .panel-controls-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 28px;
   flex-shrink: 0;
+}
+#btn-pause, #btn-skip {
+  padding-left: clamp(32px, 5vw, 56px);
+  padding-right: clamp(32px, 5vw, 56px);
 }
 .panel-keyhint {
   padding: 6px 0 2px;
@@ -1410,7 +1414,7 @@ button.pill:hover { filter: brightness(1.25); border-color: var(--accent); }
 
 .iv-time-bar {
   position: relative;
-  height: 64px;
+  height: 96px;
   background: rgba(255, 255, 255, 0.06);
   border-radius: 10px;
   overflow: hidden;
