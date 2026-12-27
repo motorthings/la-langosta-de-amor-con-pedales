@@ -1,6 +1,6 @@
 // Web Bluetooth sources: SRAM AXS power meter (Cycling Power Service 0x1818),
-// Garmin HR strap (Heart Rate Service 0x180D), and a Simulator source for
-// testing the whole ride loop with no hardware.
+// Garmin HR strap (Heart Rate Service 0x180D), InsideRide E-Motion rollers
+// (FTMS 0x1826), and a Simulator source for testing without hardware.
 
 import { log, logError } from './log.js';
 
@@ -8,6 +8,8 @@ export const CP_SERVICE = 0x1818;
 export const CP_MEASUREMENT = 0x2a63;
 export const HR_SERVICE = 0x180d;
 export const HR_MEASUREMENT = 0x2a37;
+export const FTMS_SERVICE = 0x1826;
+export const FTMS_CONTROL_POINT = 0x2ad9;
 
 // --- Pure packet parsers (unit-tested in tests/run.mjs) --------------------
 
@@ -82,11 +84,14 @@ export function bleSupported() {
   return typeof navigator !== 'undefined' && !!navigator.bluetooth;
 }
 
-export async function connectPowerMeter() {
-  if (!bleSupported()) throw new Error('Web Bluetooth not available. Use Chrome on http://localhost.');
-  const device = await navigator.bluetooth.requestDevice({
-    filters: [{ services: [CP_SERVICE] }],
-  });
+// Returns all previously-permitted BLE devices for this origin (Chrome 85+).
+// Used for auto-reconnect on the connect screen. Returns [] if unsupported.
+export async function getPermittedDevices() {
+  if (!bleSupported() || typeof navigator.bluetooth.getDevices !== 'function') return [];
+  try { return await navigator.bluetooth.getDevices(); } catch { return []; }
+}
+
+async function _setupPowerSource(device) {
   log('ble.power.device_selected', { name: device.name || null });
   const server = await device.gatt.connect();
   const service = await server.getPrimaryService(CP_SERVICE);
@@ -99,13 +104,12 @@ export async function connectPowerMeter() {
     const parsed = parseCyclingPowerMeasurement(e.target.value);
     if (!parsed) return;
     const cadence = tracker.update(parsed.crankRevs, parsed.crankTime);
-    const msg = {
+    listeners.forEach((cb) => cb({
       power: parsed.power,
       cadence: cadence != null ? cadence : tracker.rpm,
       balancePct: parsed.balancePct != null ? parsed.balancePct : null,
       t: performance.now(),
-    };
-    listeners.forEach((cb) => cb(msg));
+    }));
   });
   device.addEventListener('gattserverdisconnected', () => {
     log('ble.power.disconnected', { name: device.name || null });
@@ -117,21 +121,22 @@ export async function connectPowerMeter() {
   return {
     kind: 'power',
     name: device.name || 'Power meter',
+    device,
     onMeasurement(cb) { listeners.add(cb); },
     onDisconnect(cb) { discListeners.add(cb); },
+    async suspend() {
+      try { await ch.stopNotifications(); } catch { /* gone */ }
+      log('ble.power.suspended', {});
+    },
     async disconnect() {
-      try { await ch.stopNotifications(); } catch (e) { /* already gone */ }
-      try { device.gatt.disconnect(); } catch (e) { /* already gone */ }
+      try { await ch.stopNotifications(); } catch { /* gone */ }
+      try { device.gatt.disconnect(); } catch { /* gone */ }
       log('ble.power.disconnect_requested', {});
     },
   };
 }
 
-export async function connectHeartRate() {
-  if (!bleSupported()) throw new Error('Web Bluetooth not available. Use Chrome on http://localhost.');
-  const device = await navigator.bluetooth.requestDevice({
-    filters: [{ services: [HR_SERVICE] }],
-  });
+async function _setupHrSource(device) {
   log('ble.hr.device_selected', { name: device.name || null });
   const server = await device.gatt.connect();
   const service = await server.getPrimaryService(HR_SERVICE);
@@ -154,14 +159,43 @@ export async function connectHeartRate() {
   return {
     kind: 'hr',
     name: device.name || 'Heart rate',
+    device,
     onMeasurement(cb) { listeners.add(cb); },
     onDisconnect(cb) { discListeners.add(cb); },
+    async suspend() {
+      try { await ch.stopNotifications(); } catch { /* gone */ }
+      log('ble.hr.suspended', {});
+    },
     async disconnect() {
-      try { await ch.stopNotifications(); } catch (e) { /* already gone */ }
-      try { device.gatt.disconnect(); } catch (e) { /* already gone */ }
+      try { await ch.stopNotifications(); } catch { /* gone */ }
+      try { device.gatt.disconnect(); } catch { /* gone */ }
       log('ble.hr.disconnect_requested', {});
     },
   };
+}
+
+export async function connectPowerMeter() {
+  if (!bleSupported()) throw new Error('Web Bluetooth not available. Use Chrome on http://localhost.');
+  const device = await navigator.bluetooth.requestDevice({
+    filters: [{ services: [CP_SERVICE] }],
+  });
+  return _setupPowerSource(device);
+}
+
+export async function reconnectPowerMeter(device) {
+  return _setupPowerSource(device);
+}
+
+export async function connectHeartRate() {
+  if (!bleSupported()) throw new Error('Web Bluetooth not available. Use Chrome on http://localhost.');
+  const device = await navigator.bluetooth.requestDevice({
+    filters: [{ services: [HR_SERVICE] }],
+  });
+  return _setupHrSource(device);
+}
+
+export async function reconnectHeartRate(device) {
+  return _setupHrSource(device);
 }
 
 // --- Simulator --------------------------------------------------------------
@@ -210,6 +244,85 @@ export function startSimulator(getTarget) {
     hasOverride() { return powerOverride != null; },
     getOverride() { return powerOverride; },
   };
+}
+
+// --- InsideRide E-Motion rollers (FTMS) ------------------------------------
+// Connects to the roller, enables indications on the control point (required
+// by the FTMS spec), requests control, and starts the machine. After that,
+// setTargetPower() writes op 0x07 with the target watts.
+//
+// The erg loop runs in ride-ui.js — this is pure BLE plumbing.
+//
+// Note: the E-Motion often does NOT include the FTMS UUID in its scan
+// advertisement, so the picker uses name-prefix filters as a fallback.
+// optionalServices ensures the FTMS service is accessible after connecting
+// regardless of which filter matched.
+
+async function _setupFtmsSource(device) {
+  log('ble.ftms.device_selected', { name: device.name || null });
+  const server = await device.gatt.connect();
+  const service = await server.getPrimaryService(FTMS_SERVICE);
+  const cp = await service.getCharacteristic(FTMS_CONTROL_POINT);
+
+  // FTMS spec requires indications to be enabled before writing the control point.
+  await cp.startNotifications();
+  // Request control, then start the machine.
+  await cp.writeValueWithResponse(new Uint8Array([0x00]));
+  await cp.writeValueWithResponse(new Uint8Array([0x02]));
+
+  const discListeners = new Set();
+  device.addEventListener('gattserverdisconnected', () => {
+    log('ble.ftms.disconnected', { name: device.name || null });
+    discListeners.forEach((cb) => cb());
+  });
+  log('ble.ftms.connected', { name: device.name || null });
+
+  let writing = false;
+  return {
+    kind: 'ftms',
+    name: device.name || 'Rollers',
+    device,
+    async setTargetPower(watts) {
+      if (writing) return;
+      const w = Math.max(0, Math.min(2000, Math.round(watts)));
+      const buf = new DataView(new ArrayBuffer(3));
+      buf.setUint8(0, 0x07);
+      buf.setInt16(1, w, true);
+      writing = true;
+      try {
+        await cp.writeValueWithResponse(buf);
+      } catch (e) {
+        logError('ble.ftms.write_error', e);
+      } finally {
+        writing = false;
+      }
+    },
+    onMeasurement() {},
+    onDisconnect(cb) { discListeners.add(cb); },
+    async disconnect() {
+      try { await cp.writeValueWithResponse(new Uint8Array([0x03, 0x01])); } catch { /* gone */ }
+      try { device.gatt.disconnect(); } catch { /* gone */ }
+      log('ble.ftms.disconnect_requested', {});
+    },
+  };
+}
+
+export async function connectFTMS() {
+  if (!bleSupported()) throw new Error('Web Bluetooth not available. Use Chrome on http://localhost.');
+  // InsideRide E-Motion rollers don't always include the FTMS UUID in their
+  // scan advertisement, so we filter by name prefix instead of service UUID.
+  const device = await navigator.bluetooth.requestDevice({
+    filters: [
+      { namePrefix: 'InsideRide' },
+      { namePrefix: 'Inside Ride' },
+    ],
+    optionalServices: [FTMS_SERVICE],
+  });
+  return _setupFtmsSource(device);
+}
+
+export async function reconnectFTMS(device) {
+  return _setupFtmsSource(device);
 }
 
 export function describeBleError(err) {

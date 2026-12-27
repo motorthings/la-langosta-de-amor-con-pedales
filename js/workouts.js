@@ -134,6 +134,36 @@ export function setFtp(v) {
   store.setItem(FTP_KEY, String(Math.round(v)));
 }
 
+const PROFILE_KEY = 'rc.profile';
+
+export function getProfile() {
+  try {
+    const p = JSON.parse(store.getItem(PROFILE_KEY) || '{}');
+    return (p && typeof p === 'object') ? p : {};
+  } catch { return {}; }
+}
+
+export function setProfile(p) {
+  store.setItem(PROFILE_KEY, JSON.stringify(p));
+}
+
+// Tanaka formula (more accurate for endurance athletes than 220-age).
+export function calcMaxHr(age) {
+  return Math.round(208 - 0.7 * age);
+}
+
+export function ageFromDob(dob) {
+  if (!dob) return null;
+  return (Date.now() - new Date(dob).getTime()) / (365.25 * 86400000);
+}
+
+export function getMaxHr() {
+  const p = getProfile();
+  if (p.maxHr > 0) return p.maxHr;
+  const age = ageFromDob(p.dob);
+  return age ? calcMaxHr(Math.floor(age)) : 185;
+}
+
 const T = {
   pct: (value) => ({ kind: 'pct', value }),
   w: (value) => ({ kind: 'w', value }),

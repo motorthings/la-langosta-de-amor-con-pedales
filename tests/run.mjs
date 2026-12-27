@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   parseCyclingPowerMeasurement, parseHeartRate, createCadenceTracker,
 } from '../js/ble.js';
+import { createErgController } from '../js/erg.js';
 import {
   expandWorkout, workoutDuration, clampDifficulty, starterWorkouts, mergeStarters,
 } from '../js/workouts.js';
@@ -759,6 +760,76 @@ test('4×8 and 3×15 Threshold: ramp warm-up + primers, work set untouched', () 
   assert.equal(t[1].kind, 'ramp');
   assert.equal(t.filter((s) => s.label === 'Threshold').length, 3);
   assert.equal(t.filter((s) => s.label === 'Threshold')[0].targetW, 196); // 98% of 200
+});
+
+// --- ERG controller ----------------------------------------------------------
+
+test('erg: null measurement → setpoint snaps to target', () => {
+  const erg = createErgController();
+  assert.equal(erg.tick(null, 200), 200);
+});
+
+test('erg: within deadband → setpoint unchanged', () => {
+  const erg = createErgController();
+  erg.reset(200);
+  assert.equal(erg.tick(197, 200), 200); // error=3, deadband=5
+  assert.equal(erg.tick(203, 200), 200); // error=-3
+});
+
+test('erg: under target → setpoint increases', () => {
+  const erg = createErgController();
+  erg.reset(200);
+  const sp = erg.tick(180, 200); // error=20, step=8 → 208
+  assert.equal(sp, 208);
+});
+
+test('erg: over target → setpoint decreases', () => {
+  const erg = createErgController();
+  erg.reset(200);
+  const sp = erg.tick(220, 200); // error=-20, step=-8 → 192
+  assert.equal(sp, 192);
+});
+
+test('erg: step clamped to maxStep', () => {
+  const erg = createErgController();
+  erg.reset(200);
+  const sp = erg.tick(100, 200); // error=100, kp*100=40, clamped to 20 → 220
+  assert.equal(sp, 220);
+});
+
+test('erg: setpoint clamped to minW', () => {
+  const erg = createErgController();
+  erg.reset(50);
+  const sp = erg.tick(80, 50); // error=-30, step=-12 → 38, clamped to 50
+  assert.equal(sp, 50);
+});
+
+test('erg: setpoint clamped to maxW', () => {
+  const erg = createErgController({ maxW: 210 });
+  erg.reset(200);
+  const sp = erg.tick(100, 200); // step=20 → 220, clamped to 210
+  assert.equal(sp, 210);
+});
+
+test('erg: null target (free ride) → returns null', () => {
+  const erg = createErgController();
+  erg.reset(200);
+  assert.equal(erg.tick(200, null), null);
+});
+
+test('erg: reset sets setpoint directly', () => {
+  const erg = createErgController();
+  erg.reset(300);
+  assert.equal(erg.setpoint, 300);
+});
+
+test('erg: converges toward target over multiple ticks', () => {
+  const erg = createErgController();
+  erg.reset(200);
+  let sp = 200;
+  for (let i = 0; i < 10; i++) sp = erg.tick(150, 200);
+  // After 10 ticks of under-riding, setpoint should be well above 200
+  assert.ok(sp > 220, `expected setpoint > 220, got ${sp}`);
 });
 
 // --- Report ------------------------------------------------------------------

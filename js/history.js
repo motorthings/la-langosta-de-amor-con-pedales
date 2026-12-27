@@ -116,7 +116,7 @@ export function renderHistory(root, { onView }) {
   });
 }
 
-export function renderSummary(root, ride, { onBack }) {
+export function renderSummary(root, ride, { onBack, onRideAgain = null }) {
   const o = ride.summary.overall;
   const ivs = ride.summary.intervals;
   const total = ride.durationSec;
@@ -176,12 +176,14 @@ export function renderSummary(root, ride, { onBack }) {
       </table>
 
       <div class="actions-row">
-        <button class="btn primary" id="sum-tcx">Export TCX → Garmin</button>
+        ${onRideAgain ? '<button class="btn primary" id="sum-ride-again">Continue ride</button>' : ''}
+        <button class="btn${onRideAgain ? '' : ' primary'}" id="sum-tcx">Export TCX → Garmin</button>
         <button class="btn" id="sum-json">Export JSON</button>
       </div>
     </section>`;
 
   document.getElementById('sum-back').addEventListener('click', onBack);
+  if (onRideAgain) document.getElementById('sum-ride-again').addEventListener('click', onRideAgain);
   document.getElementById('sum-tcx').addEventListener('click', () => {
     download(`${slug(ride.workoutName)}-${dateStamp(ride.date)}.tcx`, buildTcx(ride), 'application/vnd.garmin.tcx+xml');
     log('ride.exported', { id: ride.id, format: 'tcx' });

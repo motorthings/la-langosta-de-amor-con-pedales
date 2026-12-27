@@ -2,7 +2,7 @@
 
 import {
   loadWorkouts, saveWorkouts, saveWorkout, deleteWorkout, duplicateWorkout, uid, getFtp, setFtp,
-  expandWorkout, workoutDuration,
+  expandWorkout, workoutDuration, getProfile, setProfile, getMaxHr, calcMaxHr, ageFromDob,
 } from './workouts.js';
 import { renderEditor } from './editor.js';
 import { renderRideScreen } from './ride-ui.js';
@@ -189,12 +189,27 @@ function showEditor(workout, isNew) {
   });
 }
 
-function showRide(workout) {
+function showRide(workout, { resumeFrom = null, liveDevices = null } = {}) {
   setActiveNav('nav-library');
   renderRideScreen(root, workout, {
     onExit: showLibrary,
+    resumeFrom,
+    liveDevices,
     onFinished(ride) {
-      renderSummary(root, ride, { onBack: showLibrary });
+      renderSummary(root, ride, {
+        onBack() {
+          // Fully disconnect sensors that were kept alive for a potential continue.
+          const ld = ride._liveDevices;
+          if (ld) {
+            if (ld.power) navigator.bluetooth?.getDevices?.().then((ds) => {
+              const d = ds.find((x) => x.id === ld.power.id);
+              if (d) try { d.gatt.disconnect(); } catch { /* ok */ }
+            }).catch(() => {});
+          }
+          showLibrary();
+        },
+        onRideAgain: () => showRide(workout, { resumeFrom: ride, liveDevices: ride._liveDevices }),
+      });
     },
   });
 }
@@ -208,10 +223,85 @@ function showHistory() {
   });
 }
 
+function showProfile() {
+  setActiveNav('nav-profile');
+  const p = getProfile();
+  const ftp = getFtp();
+
+  function ageHint(dob) {
+    const age = ageFromDob(dob);
+    if (!age) return '';
+    return `Age ${Math.floor(age)}`;
+  }
+
+  root.innerHTML = `
+    <section class="screen screen-profile">
+      <div class="row-head"><h2>Rider profile</h2></div>
+      <div class="pf-form">
+        <div class="pf-group">
+          <label class="pf-label">Date of birth</label>
+          <input id="pf-dob" type="date" class="pf-input" value="${esc(p.dob || '')}">
+          <span class="pf-hint" id="pf-age-hint">${ageHint(p.dob)}</span>
+        </div>
+        <div class="pf-group">
+          <label class="pf-label">FTP <span class="pf-unit">W</span></label>
+          <input id="pf-ftp" type="number" class="pf-input" min="50" max="600" step="1" value="${ftp}">
+          <span class="pf-hint">1-hour max sustainable power. Used to calculate power zones.</span>
+        </div>
+        <div class="pf-group">
+          <label class="pf-label">Max heart rate <span class="pf-unit">bpm</span></label>
+          <input id="pf-maxhr" type="number" class="pf-input" min="100" max="250" step="1" value="${p.maxHr || ''}">
+          <span class="pf-hint">Used to calculate heart rate zones.</span>
+        </div>
+        <div class="pf-group">
+          <label class="pf-label">Weight <span class="pf-unit">lbs</span></label>
+          <input id="pf-weight" type="number" class="pf-input" min="66" max="440" step="1" value="${p.weightLbs || ''}">
+        </div>
+        <div class="pf-group">
+          <label class="pf-label">Height</label>
+          <div class="pf-height-row">
+            <input id="pf-height-ft" type="number" class="pf-input pf-input-sm" min="4" max="7" step="1" value="${p.heightIn ? Math.floor(p.heightIn / 12) : ''}" placeholder="ft">
+            <span class="pf-unit">ft</span>
+            <input id="pf-height-in" type="number" class="pf-input pf-input-sm" min="0" max="11" step="1" value="${p.heightIn ? p.heightIn % 12 : ''}" placeholder="in">
+            <span class="pf-unit">in</span>
+          </div>
+        </div>
+        <button class="btn primary" id="pf-save" disabled>Save profile</button>
+      </div>
+    </section>`;
+
+  const saveBtn = document.getElementById('pf-save');
+  const enableSave = () => { saveBtn.disabled = false; };
+  document.querySelectorAll('#pf-dob,#pf-ftp,#pf-maxhr,#pf-weight,#pf-height-ft,#pf-height-in')
+    .forEach((el) => el.addEventListener('input', enableSave));
+
+  document.getElementById('pf-dob').addEventListener('change', (e) => {
+    document.getElementById('pf-age-hint').textContent = ageHint(e.target.value);
+  });
+
+  document.getElementById('pf-save').addEventListener('click', () => {
+    const dob = document.getElementById('pf-dob').value || null;
+    const maxHr = Number(document.getElementById('pf-maxhr').value) || null;
+    const weightLbs = Number(document.getElementById('pf-weight').value) || null;
+    const ft = Number(document.getElementById('pf-height-ft').value);
+    const inches = Number(document.getElementById('pf-height-in').value);
+    const heightIn = ft > 0 ? ft * 12 + (inches || 0) : null;
+    const ftpVal = Number(document.getElementById('pf-ftp').value);
+    if (ftpVal >= 50) setFtp(ftpVal);
+    setProfile({ dob, maxHr, weightLbs, heightIn });
+    log('profile.saved', { dob: !!dob, maxHr, ftp: ftpVal });
+    const btn = document.getElementById('pf-save');
+    btn.textContent = 'Saved ✓';
+    btn.disabled = true;
+    setTimeout(() => { if (btn) btn.textContent = 'Save profile'; }, 1800);
+  });
+}
+
 document.getElementById('nav-library').addEventListener('click', showLibrary);
 document.getElementById('nav-history').addEventListener('click', showHistory);
+document.getElementById('nav-profile').addEventListener('click', showProfile);
 document.getElementById('nav-log').addEventListener('click', () => downloadLog());
 
 showLibrary();
 
-export { showLibrary, showHistory };
+export { showLibrary, showHistory, showProfile };

@@ -82,7 +82,7 @@ function roundOrNull(v, digits = 0) {
 }
 
 export function intervalSummary(seg, samples) {
-  const withPower = samples.filter((s) => s.power != null);
+  const withPower = samples.filter((s) => s.power != null && s.power > 0);
   const powers = withPower.map((s) => s.power);
   const n = powers.length;
   const free = seg.kind === 'free';
@@ -160,7 +160,7 @@ export function computeSummary(segments, samples, ftp) {
     in5 += (iv.inRange5Pct * iv.sampleCount) / 100;
     in10 += (iv.inRange10Pct * iv.sampleCount) / 100;
   }
-  const powers = samples.map((s) => s.power).filter((v) => v != null);
+  const powers = samples.map((s) => s.power).filter((v) => v != null && v > 0);
   const avgPower = roundOrNull(mean(powers));
   const np = normalizedPower(powers);
   const durationSec = samples.length ? samples[samples.length - 1].t + 1 : 0;
@@ -184,7 +184,7 @@ export function computeSummary(segments, samples, ftp) {
 
 // --- Session controller ------------------------------------------------------
 
-export function createSession({ workout, ftp, difficulty, sim = false, now = () => performance.now() }) {
+export function createSession({ workout, ftp, difficulty, sim = false, now = () => performance.now(), resumeElapsedSec = 0, priorSamples = [] }) {
   let diff = clampDifficulty(difficulty != null ? difficulty : (workout.difficulty || 1));
   let segments = expandWorkout(workout, ftp, diff);
   const totalSec = segments.length ? segments[segments.length - 1].endSec : 0;
@@ -193,8 +193,8 @@ export function createSession({ workout, ftp, difficulty, sim = false, now = () 
   let pausedAccumMs = 0;
   let pauseStart = null;
   let startedAtIso = null;
-  let samples = [];
-  let lastSampleT = -1;
+  let samples = priorSamples.slice();
+  let lastSampleT = samples.length ? samples[samples.length - 1].t : -1;
   const powerHist = [];
   const live = { power: null, power3s: null, hr: null, cadence: null };
 
@@ -215,9 +215,9 @@ export function createSession({ workout, ftp, difficulty, sim = false, now = () 
 
     start() {
       state = 'running';
-      startedWall = now();
+      startedWall = now() - resumeElapsedSec * 1000;
       startedAtIso = new Date().toISOString();
-      log('session.started', { workout: workout.name, ftp, difficulty: diff, sim, totalSec });
+      log('session.started', { workout: workout.name, ftp, difficulty: diff, sim, totalSec, resumeElapsedSec });
     },
 
     // Live +/- 5% steps. Re-scales the current interval and everything after it;
