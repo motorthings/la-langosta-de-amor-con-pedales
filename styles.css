@@ -54,7 +54,7 @@ button { cursor: pointer; }
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 50;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -64,7 +64,10 @@ button { cursor: pointer; }
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line);
+  pointer-events: none;
 }
+
+.topnav { pointer-events: auto; }
 
 .brand {
   display: flex;
@@ -170,6 +173,8 @@ h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 }
 .btn.primary:hover:not(:disabled) { background: #d6ff78; border-color: transparent; }
 
+.btn.ok { color: var(--green); border-color: rgba(52,211,153,0.4); background: rgba(52,211,153,0.1); }
+.btn.ok:hover:not(:disabled) { background: rgba(52,211,153,0.2); }
 .btn.danger {
   color: #ffa3a3;
   background: rgba(248, 113, 113, 0.08);
@@ -409,10 +414,10 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
 }
 
 .diff-val {
-  min-width: 56px;
+  min-width: 70px;
   text-align: center;
   font-weight: 800;
-  font-size: 17px;
+  font-size: 22px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -468,13 +473,13 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
 .screen-summary {
   position: fixed;
   inset: 0;
-  z-index: 10;
+  z-index: 30;
   background: var(--bg);
 }
 .screen-ride {
   display: flex;
   flex-direction: column;
-  padding: 10px 20px 8px;
+  padding: 24px 20px 8px;
   overflow: hidden;
 }
 .screen-summary {
@@ -778,7 +783,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
   margin-top: auto;
   padding-top: 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
-  width: fit-content;
+  width: 100%;
 }
 
 .panel-bottom {
@@ -796,18 +801,18 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
   border-radius: 12px;
   padding: 5px 10px;
 }
-.panel-bottom .difficulty-ctl .btn { padding: 5px 10px; }
+.panel-bottom .difficulty-ctl .btn { padding: 10px 20px; font-size: 15px; }
 
 .view-toggle {
   display: flex;
   gap: 3px;
 }
 .view-btn {
-  font-size: 11px;
+  font-size: 15px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  padding: 4px 11px;
+  padding: 8px 20px;
   border-radius: 20px;
   border: 1px solid rgba(255,255,255,0.12);
   background: transparent;
@@ -819,6 +824,20 @@ input:focus, select:focus { outline: none; border-color: var(--accent); backgrou
   background: rgba(255,255,255,0.11);
   color: var(--text);
   border-color: rgba(255,255,255,0.28);
+}
+.roller-ctl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 5px 10px;
+}
+.roller-mode-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .keyhint { color: var(--muted); font-size: 12px; font-weight: 600; }
 .keyhint kbd {

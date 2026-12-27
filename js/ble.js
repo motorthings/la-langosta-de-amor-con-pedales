@@ -2,7 +2,7 @@
 // Garmin HR strap (Heart Rate Service 0x180D), InsideRide E-Motion rollers
 // (FTMS 0x1826), and a Simulator source for testing without hardware.
 
-import { log, logError } from './log.js';
+import { log, logError } from './log.js?v=5';
 
 export const CP_SERVICE = 0x1818;
 export const CP_MEASUREMENT = 0x2a63;
@@ -288,6 +288,27 @@ async function _setupFtmsSource(device) {
       const buf = new DataView(new ArrayBuffer(3));
       buf.setUint8(0, 0x07);
       buf.setInt16(1, w, true);
+      writing = true;
+      try {
+        await cp.writeValueWithResponse(buf);
+      } catch (e) {
+        logError('ble.ftms.write_error', e);
+      } finally {
+        writing = false;
+      }
+    },
+    // FTMS op 0x11: Set Indoor Bike Simulation Parameters.
+    // grade in percent; wind=0, typical crr/cw for a road bike on rollers.
+    async setGrade(gradePct) {
+      if (writing) return;
+      const grade = Math.max(-20, Math.min(20, gradePct));
+      // 7 bytes: op(1) + windSpeed sint16 (0.001 m/s) + grade sint16 (0.01%) + crr uint8 (0.0001) + cw uint8 (0.01 kg/m)
+      const buf = new DataView(new ArrayBuffer(7));
+      buf.setUint8(0, 0x11);
+      buf.setInt16(1, 0, true);
+      buf.setInt16(3, Math.round(grade * 100), true);
+      buf.setUint8(5, 4);
+      buf.setUint8(6, 51);
       writing = true;
       try {
         await cp.writeValueWithResponse(buf);

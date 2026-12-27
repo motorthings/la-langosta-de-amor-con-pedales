@@ -2,8 +2,8 @@
 // changes, and the compliance math (per-interval average vs target, time in
 // band, NP/IF/TSS).
 
-import { expandWorkout, clampDifficulty, uid } from './workouts.js';
-import { log } from './log.js';
+import { expandWorkout, clampDifficulty, uid } from './workouts.js?v=5';
+import { log } from './log.js?v=5';
 
 export const IN_RANGE_PCT = 5;
 export const WIDE_RANGE_PCT = 10;

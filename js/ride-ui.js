@@ -4,17 +4,17 @@
 import {
   connectPowerMeter, connectHeartRate, connectFTMS, startSimulator, bleSupported, describeBleError,
   getPermittedDevices, reconnectPowerMeter, reconnectHeartRate, reconnectFTMS,
-} from './ble.js';
-import { rememberDevice, getPaired } from './pairing.js';
-import { createErgController } from './erg.js';
-import { createSession, targetAt, inBand, intervalSummary } from './session.js';
+} from './ble.js?v=5';
+import { rememberDevice, getPaired } from './pairing.js?v=5';
+import { createErgController } from './erg.js?v=5';
+import { createSession, targetAt, inBand, intervalSummary } from './session.js?v=5';
 import {
   getFtp, setFtp, expandWorkout, workoutDuration, clampDifficulty, DIFFICULTY_STEP,
   getProfile, setProfile, getMaxHr,
-} from './workouts.js';
-import { profileSvg, fmtTime, esc, zoneColor, formatTarget, segmentPeakW } from './ui.js';
-import { saveRide } from './history.js';
-import { log } from './log.js';
+} from './workouts.js?v=5';
+import { profileSvg, fmtTime, esc, zoneColor, formatTarget, segmentPeakW } from './ui.js?v=5';
+import { saveRide } from './history.js?v=5';
+import { log } from './log.js?v=5';
 
 const ARROW_UP = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1 L21 9 L19 9 L19 17 L5 17 L5 9 L3 9 Z"/><rect x="5" y="18" width="14" height="1.5" rx="0.75"/><rect x="5" y="20.2" width="14" height="1.5" rx="0.75"/><rect x="5" y="22.4" width="14" height="1.5" rx="0.75"/></svg>';
 const ARROW_DOWN = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="0" width="14" height="1.5" rx="0.75"/><rect x="5" y="2.2" width="14" height="1.5" rx="0.75"/><rect x="5" y="4.4" width="14" height="1.5" rx="0.75"/><path d="M12 23 L3 15 L5 15 L5 7 L19 7 L19 15 L21 15 Z"/></svg>';
@@ -78,6 +78,8 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
   let onFullscreenChange = null;
   let virtualDistM = 0;
   let ergEnabled = true;
+  let rollerMode = 'erg'; // 'erg' | 'incline'
+  let inclinePct = 0;
   let autoResumeTimer = null;
   let autoPauseTimer = null;
   let lastPowerTs = null;
@@ -94,33 +96,8 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
 
   // ---------- Connect phase ----------
 
-  async function renderConnect() {
-    // Try auto-reconnect first. If power comes up, skip the connect screen entirely.
-    if (bleSupported()) {
-      const paired = getPaired();
-      if (paired.power) {
-        root.innerHTML = `<section class="screen screen-connect" style="display:flex;align-items:center;justify-content:center;flex-direction:column;gap:16px">
-          <div style="font-size:20px;font-weight:700">${esc(workout.name)}</div>
-          <div class="meta" style="text-align:center">Reconnecting sensors…</div>
-        </section>`;
-        const permitted = await getPermittedDevices();
-        const byId = new Map(permitted.map((d) => [d.id, d]));
-        const race = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000))]);
-        await Promise.allSettled([
-          paired.power && byId.get(paired.power.id) ? (async () => {
-            try { powerSrc = await race(reconnectPowerMeter(byId.get(paired.power.id))); } catch { powerSrc = null; }
-          })() : Promise.resolve(),
-          paired.hr && byId.get(paired.hr.id) ? (async () => {
-            try { hrSrc = await race(reconnectHeartRate(byId.get(paired.hr.id))); } catch { hrSrc = null; }
-          })() : Promise.resolve(),
-          paired.ftms && byId.get(paired.ftms.id) ? (async () => {
-            try { ftmsSrc = await race(reconnectFTMS(byId.get(paired.ftms.id))); } catch { ftmsSrc = null; }
-          })() : Promise.resolve(),
-        ]);
-        if (powerSrc) { startRide(); return; }
-        // Power failed — fall through to manual connect screen
-      }
-    }
+  function renderConnect() {
+    const paired = getPaired();
 
     root.innerHTML = `
       <section class="screen screen-connect">
@@ -136,27 +113,27 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
             <span class="dev-body">
               <span class="dev-name">Power meter</span>
               <span class="dev-sub">SRAM AXS · Cycling Power</span>
-              <span class="status" id="status-power">Not connected</span>
+              <span class="status" id="status-power">${paired.power ? `Connecting ${esc(paired.power.name)}…` : 'Not connected'}</span>
             </span>
-            <span class="dev-cta">Pair</span>
+            <span class="dev-cta">${paired.power ? 'Connect' : 'Pair'}</span>
           </button>
           <button class="dev-tile" id="btn-hr" type="button">
             <span class="dev-icon">${ICONS.hr}</span>
             <span class="dev-body">
               <span class="dev-name">Heart rate</span>
               <span class="dev-sub">Garmin strap · Heart Rate</span>
-              <span class="status" id="status-hr">Not connected</span>
+              <span class="status" id="status-hr">${paired.hr ? `Connecting ${esc(paired.hr.name)}…` : 'Not connected'}</span>
             </span>
-            <span class="dev-cta">Pair</span>
+            <span class="dev-cta">${paired.hr ? 'Connect' : 'Pair'}</span>
           </button>
           <button class="dev-tile" id="btn-ftms" type="button">
             <span class="dev-icon">${ICONS.rollers}</span>
             <span class="dev-body">
               <span class="dev-name">Rollers</span>
               <span class="dev-sub">InsideRide E-Motion · FTMS</span>
-              <span class="status" id="status-ftms">Not connected</span>
+              <span class="status" id="status-ftms">${paired.ftms ? `Connecting ${esc(paired.ftms.name)}…` : 'Not connected'}</span>
             </span>
-            <span class="dev-cta">Pair</span>
+            <span class="dev-cta">${paired.ftms ? 'Connect' : 'Pair'}</span>
           </button>
         </div>
         <p class="hint" style="margin-bottom:16px">Spin the crank to wake the SRAM meter, and close the SRAM AXS app first: the meter takes one Bluetooth connection. Heart rate is optional.</p>
@@ -169,10 +146,11 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
       </section>`;
 
     const startBtn = document.getElementById('btn-start');
-    const refreshStart = () => { startBtn.disabled = !powerSrc; };
+    const refreshStart = () => { if (startBtn) startBtn.disabled = !powerSrc; };
 
     const setStatus = (id, text, cls) => {
       const el = document.getElementById(id);
+      if (!el) return;
       el.textContent = text;
       el.className = 'status' + (cls ? ' ' + cls : '');
     };
@@ -184,47 +162,72 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
       onExit();
     });
 
-    document.getElementById('btn-power').addEventListener('click', async () => {
-      setStatus('status-power', 'Choose your meter in the browser dialog...', '');
-      try {
-        powerSrc = await connectPowerMeter();
-        setStatus('status-power', `Connected: ${powerSrc.name}`, 'ok');
-        powerSrc.onDisconnect(() => setStatus('status-power', 'Disconnected', 'err'));
-        try { rememberDevice('power', powerSrc.device); } catch { /* non-critical */ }
-      } catch (err) {
-        powerSrc = null;
-        setStatus('status-power', describeBleError(err), 'err');
+    // Try connecting directly from permitted devices (no picker) if the device is known.
+    // Falls back to the browser picker if not found in the permitted list.
+    const tryDirectOrPicker = async ({ statusId, getKnownId, reconnect, connect, remember, onSuccess, onDisconnect }) => {
+      setStatus(statusId, 'Connecting…', '');
+      let src = null;
+      if (getKnownId()) {
+        try {
+          const permitted = await getPermittedDevices();
+          const dev = permitted.find((d) => d.id === getKnownId());
+          if (dev) src = await reconnect(dev);
+        } catch { /* fall through to picker */ }
       }
-      refreshStart();
+      if (!src) {
+        setStatus(statusId, 'Choose your device in the browser dialog…', '');
+        try { src = await connect(); } catch (err) {
+          setStatus(statusId, describeBleError(err), 'err');
+          return null;
+        }
+      }
+      if (src) {
+        setStatus(statusId, `Connected: ${src.name}`, 'ok');
+        src.onDisconnect(onDisconnect);
+        try { remember(src.device); } catch { /* non-critical */ }
+        onSuccess(src);
+      }
+      return src;
+    };
+
+    document.getElementById('btn-power').addEventListener('click', async () => {
+      const src = await tryDirectOrPicker({
+        statusId: 'status-power',
+        getKnownId: () => paired.power?.id,
+        reconnect: (d) => reconnectPowerMeter(d),
+        connect: () => connectPowerMeter(),
+        remember: (d) => rememberDevice('power', d),
+        onSuccess: (s) => { powerSrc = s; refreshStart(); if (document.getElementById('btn-start')) startRide(); },
+        onDisconnect: () => setStatus('status-power', 'Disconnected', 'err'),
+      });
+      if (src) refreshStart();
     });
 
     document.getElementById('btn-hr').addEventListener('click', async () => {
-      setStatus('status-hr', 'Choose your strap in the browser dialog...', '');
-      try {
-        hrSrc = await connectHeartRate();
-        setStatus('status-hr', `Connected: ${hrSrc.name}`, 'ok');
-        hrSrc.onDisconnect(() => setStatus('status-hr', 'Disconnected', 'err'));
-        try { rememberDevice('hr', hrSrc.device); } catch { /* non-critical */ }
-      } catch (err) {
-        hrSrc = null;
-        setStatus('status-hr', describeBleError(err), 'err');
-      }
+      await tryDirectOrPicker({
+        statusId: 'status-hr',
+        getKnownId: () => paired.hr?.id,
+        reconnect: (d) => reconnectHeartRate(d),
+        connect: () => connectHeartRate(),
+        remember: (d) => rememberDevice('hr', d),
+        onSuccess: (s) => { hrSrc = s; if (powerSrc && document.getElementById('btn-start')) startRide(); },
+        onDisconnect: () => setStatus('status-hr', 'Disconnected', 'err'),
+      });
     });
 
     document.getElementById('btn-ftms').addEventListener('click', async () => {
-      setStatus('status-ftms', 'Choose your rollers in the browser dialog...', '');
-      try {
-        ftmsSrc = await connectFTMS();
-        setStatus('status-ftms', `Connected: ${ftmsSrc.name}`, 'ok');
-        ftmsSrc.onDisconnect(() => {
-          setStatus('status-ftms', 'Disconnected', 'err');
-          ftmsSrc = null;
-        });
-        try { rememberDevice('ftms', ftmsSrc.device); } catch { /* non-critical */ }
-      } catch (err) {
-        ftmsSrc = null;
-        setStatus('status-ftms', describeBleError(err), 'err');
-      }
+      await tryDirectOrPicker({
+        statusId: 'status-ftms',
+        getKnownId: () => paired.ftms?.id,
+        reconnect: (d) => reconnectFTMS(d),
+        connect: () => connectFTMS(),
+        remember: (d) => rememberDevice('ftms', d),
+        onSuccess: (s) => {
+          ftmsSrc = s;
+          if (powerSrc && document.getElementById('btn-start')) startRide();
+        },
+        onDisconnect: () => { setStatus('status-ftms', 'Disconnected', 'err'); ftmsSrc = null; },
+      });
     });
 
     document.getElementById('btn-sim').addEventListener('click', () => {
@@ -256,6 +259,84 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
       startRide();
     });
 
+    // Auto-reconnect: each device retries independently (8 × 10s timeout + 5s gap ≈ 2 min).
+    // Starts the ride as soon as power connects — HR and FTMS join mid-ride if they arrive late.
+    if (bleSupported() && (paired.power || paired.hr || paired.ftms)) {
+      (async () => {
+        const permitted = await getPermittedDevices();
+        const byId = new Map(permitted.map((d) => [d.id, d]));
+
+        const retryConnect = async (reconnectFn, dev, MAX = 8) => {
+          for (let i = 0; i < MAX; i++) {
+            if (i > 0) await new Promise(r => setTimeout(r, 5000));
+            try {
+              return await Promise.race([
+                reconnectFn(dev),
+                new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 10000)),
+              ]);
+            } catch { /* retry */ }
+          }
+          return null;
+        };
+
+        if (paired.power && byId.get(paired.power.id)) {
+          (async () => {
+            const src = await retryConnect(reconnectPowerMeter, byId.get(paired.power.id));
+            if (!src) { setStatus('status-power', 'Not found — tap Pair', ''); return; }
+            if (powerSrc) return; // already connected via manual tap
+            powerSrc = src;
+            setStatus('status-power', `Connected: ${src.name}`, 'ok');
+            src.onDisconnect(() => setStatus('status-power', 'Disconnected', 'err'));
+            refreshStart();
+            if (document.getElementById('btn-start')) startRide();
+          })();
+        } else if (paired.power) {
+          setStatus('status-power', 'Not found — tap Pair', '');
+        }
+
+        if (paired.hr && byId.get(paired.hr.id)) {
+          (async () => {
+            const src = await retryConnect(reconnectHeartRate, byId.get(paired.hr.id));
+            if (!src) { setStatus('status-hr', 'Not found — tap Pair', ''); return; }
+            if (hrSrc) return; // already connected
+            hrSrc = src;
+            setStatus('status-hr', `Connected: ${src.name}`, 'ok');
+            src.onDisconnect(() => {
+              if (session) setPill('pill-hr', 'HR lost', 'warn');
+              else setStatus('status-hr', 'Disconnected', 'err');
+            });
+            if (session) {
+              subscribeHr(src, (msg) => session.onHr(msg));
+              setPill('pill-hr', src.name, 'ok');
+            }
+          })();
+        } else if (paired.hr) {
+          setStatus('status-hr', 'Not found — tap Pair', '');
+        }
+
+        if (paired.ftms && byId.get(paired.ftms.id)) {
+          (async () => {
+            const src = await retryConnect(reconnectFTMS, byId.get(paired.ftms.id));
+            if (!src) { setStatus('status-ftms', 'Not found — tap Pair', ''); return; }
+            if (ftmsSrc) return; // already connected
+            ftmsSrc = src;
+            setStatus('status-ftms', `Connected: ${src.name}`, 'ok');
+            src.onDisconnect(() => {
+              ftmsSrc = null;
+              if (session) setPill('pill-ftms', 'Rollers lost', 'warn');
+              else setStatus('status-ftms', 'Disconnected', 'err');
+            });
+            if (session) {
+              try { rememberDevice('ftms', src.device); } catch {}
+              attachFtmsMidRide(src);
+              setPill('pill-ftms', src.name, 'ok');
+            }
+          })();
+        } else if (paired.ftms) {
+          setStatus('status-ftms', 'Not found — tap Pair', '');
+        }
+      })();
+    }
   }
 
   // ---------- Ride phase ----------
@@ -324,7 +405,7 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
       const t0 = s0.segment ? targetAt(s0.segment, 0) : null;
       ergCtrl.reset(t0);
       ergTimer = setInterval(async () => {
-        if (!session || session.state !== 'running' || !ergEnabled) return;
+        if (!ftmsSrc || !session || session.state !== 'running' || !ergEnabled || rollerMode !== 'erg') return;
         const s = session.snapshot();
         const seg = s.segment;
         if (!seg || seg.kind === 'free') return;
@@ -335,16 +416,144 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
         if (sp != null) await ftmsSrc.setTargetPower(sp);
       }, 1500);
 
-      const ergBtn = document.getElementById('pill-erg');
+      const ergBtn = document.getElementById('btn-erg');
       if (ergBtn) {
         ergBtn.addEventListener('click', () => {
           ergEnabled = !ergEnabled;
           ergBtn.textContent = ergEnabled ? 'ERG on' : 'ERG off';
-          ergBtn.className = ergEnabled ? 'pill ok' : 'pill warn';
+          ergBtn.className = ergEnabled ? 'btn big ok' : 'btn big';
           log('ride.erg_toggled', { ergEnabled });
         });
       }
+
+      // Roller mode: ERG ↔ Incline (mutually exclusive)
+      const btnRollerErg = document.getElementById('btn-roller-erg');
+      const btnRollerIncline = document.getElementById('btn-roller-incline');
+      const rollerErgCtrl = document.getElementById('roller-erg-ctrl');
+      const rollerInclineCtrl = document.getElementById('roller-incline-ctrl');
+      if (btnRollerErg && btnRollerIncline) {
+        btnRollerErg.addEventListener('click', () => {
+          rollerMode = 'erg';
+          btnRollerErg.classList.add('active');
+          btnRollerIncline.classList.remove('active');
+          rollerErgCtrl.hidden = false;
+          rollerInclineCtrl.hidden = true;
+          log('ride.roller_mode', { mode: 'erg' });
+        });
+        btnRollerIncline.addEventListener('click', () => {
+          rollerMode = 'incline';
+          btnRollerIncline.classList.add('active');
+          btnRollerErg.classList.remove('active');
+          rollerErgCtrl.hidden = true;
+          rollerInclineCtrl.hidden = false;
+          ftmsSrc.setGrade(inclinePct).catch(() => {});
+          log('ride.roller_mode', { mode: 'incline' });
+        });
+      }
+
+      // Incline +/- (0.5% steps, clamped −10% to +10%)
+      const btnInclineDown = document.getElementById('btn-incline-down');
+      const btnInclineUp = document.getElementById('btn-incline-up');
+      const inclineValEl = document.getElementById('incline-val');
+      if (btnInclineDown && btnInclineUp) {
+        const applyIncline = (delta) => {
+          inclinePct = Math.round(Math.max(-10, Math.min(10, inclinePct + delta)) * 10) / 10;
+          if (inclineValEl) inclineValEl.textContent = inclinePct.toFixed(1) + '%';
+          ftmsSrc.setGrade(inclinePct).catch(() => {});
+          log('ride.incline_changed', { inclinePct });
+        };
+        btnInclineDown.addEventListener('click', () => applyIncline(-0.5));
+        btnInclineUp.addEventListener('click', () => applyIncline(0.5));
+      }
     }
+  }
+
+  function attachFtmsMidRide(src) {
+    ftmsSrc = src;
+    if (!jr && !document.getElementById('btn-erg')) {
+      const panelBottom = document.querySelector('.panel-bottom');
+      if (panelBottom) {
+        const div = document.createElement('div');
+        div.className = 'roller-ctl';
+        div.innerHTML = `
+          <div class="view-toggle">
+            <button class="view-btn active" id="btn-roller-erg">ERG</button>
+            <button class="view-btn" id="btn-roller-incline">Incline</button>
+          </div>
+          <div id="roller-erg-ctrl" class="roller-mode-ctrl">
+            <button class="btn big ok" id="btn-erg">ERG on</button>
+          </div>
+          <div id="roller-incline-ctrl" class="roller-mode-ctrl" hidden>
+            <button class="btn" id="btn-incline-down" aria-label="Decrease incline">−</button>
+            <span class="diff-val" id="incline-val">0.0%</span>
+            <button class="btn" id="btn-incline-up" aria-label="Increase incline">+</button>
+          </div>`;
+        panelBottom.appendChild(div);
+
+        const ergBtn = document.getElementById('btn-erg');
+        if (ergBtn) {
+          ergBtn.addEventListener('click', () => {
+            ergEnabled = !ergEnabled;
+            ergBtn.textContent = ergEnabled ? 'ERG on' : 'ERG off';
+            ergBtn.className = ergEnabled ? 'btn big ok' : 'btn big';
+            log('ride.erg_toggled', { ergEnabled });
+          });
+        }
+        const btnRollerErg = document.getElementById('btn-roller-erg');
+        const btnRollerIncline = document.getElementById('btn-roller-incline');
+        const rollerErgCtrl = document.getElementById('roller-erg-ctrl');
+        const rollerInclineCtrl = document.getElementById('roller-incline-ctrl');
+        if (btnRollerErg && btnRollerIncline) {
+          btnRollerErg.addEventListener('click', () => {
+            rollerMode = 'erg';
+            btnRollerErg.classList.add('active');
+            btnRollerIncline.classList.remove('active');
+            rollerErgCtrl.hidden = false;
+            rollerInclineCtrl.hidden = true;
+            log('ride.roller_mode', { mode: 'erg' });
+          });
+          btnRollerIncline.addEventListener('click', () => {
+            rollerMode = 'incline';
+            btnRollerIncline.classList.add('active');
+            btnRollerErg.classList.remove('active');
+            rollerErgCtrl.hidden = true;
+            rollerInclineCtrl.hidden = false;
+            if (ftmsSrc) ftmsSrc.setGrade(inclinePct).catch(() => {});
+            log('ride.roller_mode', { mode: 'incline' });
+          });
+        }
+        const inclineValEl = document.getElementById('incline-val');
+        const btnInclineDown = document.getElementById('btn-incline-down');
+        const btnInclineUp = document.getElementById('btn-incline-up');
+        if (btnInclineDown && btnInclineUp) {
+          const applyIncline = (delta) => {
+            inclinePct = Math.round(Math.max(-10, Math.min(10, inclinePct + delta)) * 10) / 10;
+            if (inclineValEl) inclineValEl.textContent = inclinePct.toFixed(1) + '%';
+            if (ftmsSrc) ftmsSrc.setGrade(inclinePct).catch(() => {});
+            log('ride.incline_changed', { inclinePct });
+          };
+          btnInclineDown.addEventListener('click', () => applyIncline(-0.5));
+          btnInclineUp.addEventListener('click', () => applyIncline(0.5));
+        }
+      }
+    }
+
+    if (ergTimer) { clearInterval(ergTimer); ergTimer = null; }
+    const s0 = session ? session.snapshot() : null;
+    const t0 = s0 && s0.segment ? targetAt(s0.segment, 0) : null;
+    ergCtrl.reset(t0);
+    ergTimer = setInterval(async () => {
+      if (!ftmsSrc || !session || session.state !== 'running' || !ergEnabled || rollerMode !== 'erg') return;
+      const s = session.snapshot();
+      const seg = s.segment;
+      if (!seg || seg.kind === 'free') return;
+      const target = targetAt(seg, s.elapsed);
+      if (target == null) return;
+      const measured = s.live.power3s ?? s.live.power;
+      const sp = ergCtrl.tick(measured, target);
+      if (sp != null) await ftmsSrc.setTargetPower(sp);
+    }, 1500);
+    log('ride.ftms_attached', { name: src.name });
   }
 
   function wireDisconnects() {
@@ -373,7 +582,7 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
             <h2>${esc(workout.name)}</h2>
             <button class="pill ok" id="pill-pwr" type="button" title="Pair devices">${simMode ? 'Simulator' : 'Power connected'}</button>
             <button class="pill" id="pill-hr" type="button" title="Pair devices">${simMode ? 'Simulator HR' : (hrSrc ? 'HR connected' : 'No HR')}</button>
-            <button class="pill${ftmsSrc ? ' ok' : ''}" id="pill-erg" type="button" title="Toggle ERG mode"${ftmsSrc ? '' : ' disabled'}>${ftmsSrc ? 'ERG on' : 'ERG · no rollers'}</button>
+            ${!simMode ? `<button class="pill${ftmsSrc ? ' ok' : ''}" id="pill-ftms" type="button" title="Pair rollers">${ftmsSrc ? ftmsSrc.name : 'No rollers'}</button>` : ''}
           </div>
           ${jr
             ? `<div class="ride-clock"><span id="clock-elapsed">00:00</span></div>`
@@ -467,8 +676,9 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
             <div class="panel-actions">
               <button class="btn big primary" id="btn-pause">Pause</button>
               ${jr ? '' : '<button class="btn big" id="btn-skip">Skip interval</button>'}
-              <button class="btn big danger" id="btn-end">End ride</button>
               <span class="keyhint"><kbd>Space</kbd> pause</span>
+              <span style="flex:1"></span>
+              <button class="btn big danger" id="btn-end">End ride</button>
             </div>
             ${jr ? '' : `
             <div class="panel-bottom">
@@ -482,6 +692,21 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
                 <span class="diff-val" id="diff-val">${Math.round(session.difficulty * 100)}%</span>
                 <button class="btn" id="btn-diff-up" aria-label="Increase difficulty 5%">+5%</button>
               </div>
+              ${ftmsSrc ? `
+              <div class="roller-ctl">
+                <div class="view-toggle">
+                  <button class="view-btn active" id="btn-roller-erg">ERG</button>
+                  <button class="view-btn" id="btn-roller-incline">Incline</button>
+                </div>
+                <div id="roller-erg-ctrl" class="roller-mode-ctrl">
+                  <button class="btn big ok" id="btn-erg">ERG on</button>
+                </div>
+                <div id="roller-incline-ctrl" class="roller-mode-ctrl" hidden>
+                  <button class="btn" id="btn-incline-down" aria-label="Decrease incline">−</button>
+                  <span class="diff-val" id="incline-val">0.0%</span>
+                  <button class="btn" id="btn-incline-up" aria-label="Increase incline">+</button>
+                </div>
+              </div>` : ''}
             </div>`}
           </div>
 
@@ -533,6 +758,15 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
                 </span>
                 <span class="dev-cta">Pair</span>
               </button>
+              ${simMode ? '' : `<button class="dev-tile" id="pair-ftms" type="button">
+                <span class="dev-icon">${ICONS.rollers}</span>
+                <span class="dev-body">
+                  <span class="dev-name">Rollers</span>
+                  <span class="dev-sub">InsideRide E-Motion · FTMS</span>
+                  <span class="status" id="pair-status-ftms">${ftmsSrc ? `Connected: ${esc(ftmsSrc.name)}` : 'Not connected'}</span>
+                </span>
+                <span class="dev-cta">Pair</span>
+              </button>`}
             </div>
             <p class="hint">Pairing mid-ride keeps the workout running. A new source replaces the old one.</p>
           </div>
@@ -562,8 +796,28 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
 
     document.getElementById('btn-end').addEventListener('click', () => {
       if (!session) return;
-      if (session.state !== 'finished' && !confirm('End the ride now?')) return;
-      finishRide();
+      if (session.state === 'finished') { finishRide(); return; }
+      if (session.state === 'running') session.pause();
+      const overlay = document.createElement('div');
+      overlay.className = 'modal-overlay';
+      overlay.innerHTML = `
+        <div class="modal-card end-ride-card">
+          <h3>End ride?</h3>
+          <div class="modal-actions">
+            <button class="btn primary" id="end-save">Save ride</button>
+            <button class="btn danger" id="end-discard">Discard</button>
+          </div>
+        </div>`;
+      document.body.appendChild(overlay);
+      document.getElementById('end-save').addEventListener('click', () => {
+        overlay.remove();
+        finishRide();
+      });
+      document.getElementById('end-discard').addEventListener('click', () => {
+        if (!confirm('Discard this ride? This cannot be undone.')) return;
+        overlay.remove();
+        discardRide();
+      });
     });
 
     const bump = (d) => {
@@ -630,6 +884,7 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
     pairModal.addEventListener('click', (e) => { if (e.target === pairModal) pairModal.hidden = true; });
     document.getElementById('pill-pwr').addEventListener('click', () => { pairModal.hidden = false; });
     document.getElementById('pill-hr').addEventListener('click', () => { pairModal.hidden = false; });
+    document.getElementById('pill-ftms')?.addEventListener('click', () => { pairModal.hidden = false; });
 
     document.getElementById('pair-power').addEventListener('click', async () => {
       pairStatus('pair-status-power', 'Choose your meter in the browser dialog...', '');
@@ -674,6 +929,41 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
         pairStatus('pair-status-hr', describeBleError(err), 'err');
       }
     });
+
+    const pairFtmsBtn = document.getElementById('pair-ftms');
+    if (pairFtmsBtn) {
+      pairFtmsBtn.addEventListener('click', async () => {
+        const p = getPaired();
+        pairStatus('pair-status-ftms', 'Connecting…', '');
+        let src = null;
+        if (p.ftms) {
+          try {
+            const permitted = await getPermittedDevices();
+            const dev = permitted.find((d) => d.id === p.ftms.id);
+            if (dev) src = await reconnectFTMS(dev);
+          } catch { /* fall through to picker */ }
+        }
+        if (!src) {
+          pairStatus('pair-status-ftms', 'Choose your rollers in the browser dialog…', '');
+          try { src = await connectFTMS(); } catch (err) {
+            pairStatus('pair-status-ftms', describeBleError(err), 'err');
+            return;
+          }
+        }
+        if (src) {
+          try { rememberDevice('ftms', src.device); } catch {}
+          src.onDisconnect(() => {
+            setPill('pill-ftms', 'Rollers lost', 'warn');
+            ftmsSrc = null;
+            log('ride.ftms_lost', {});
+          });
+          pairStatus('pair-status-ftms', `Connected: ${src.name}`, 'ok');
+          setPill('pill-ftms', src.name, 'ok');
+          log('ride.ftms_paired_live', { name: src.name });
+          attachFtmsMidRide(src);
+        }
+      });
+    }
   }
 
   // Space toggles pause/resume while the ride screen is up.
@@ -685,8 +975,9 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
     if (e.code !== 'Space') return;
     if (!session || !document.querySelector('.screen-ride')) return;
     const tag = e.target && e.target.tagName;
-    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     e.preventDefault();
+    if (e.target && e.target.tagName === 'BUTTON') e.target.blur();
     clearAutoResume();
     clearAutoPause();
     if (session.state === 'running') {
@@ -971,8 +1262,8 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
     if (!jr) {
     const gaugeEl = document.getElementById('power-ind');
     if (free || targetNow == null) {
-      if (wantState !== indState) {
-        indState = wantState;
+      if (indState !== '') {
+        indState = '';
         gaugeEl.dataset.state = '';
         document.getElementById('power-ind-icon').innerHTML = '';
         document.getElementById('power-ind-label').textContent = '';
@@ -1100,6 +1391,23 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
         }
       }
     }
+  }
+
+  function discardRide() {
+    if (timer) { clearInterval(timer); timer = null; }
+    if (ergTimer) { clearInterval(ergTimer); ergTimer = null; }
+    clearAutoResume();
+    clearAutoPause();
+    if (wakeLock) { try { wakeLock.release(); } catch {} wakeLock = null; }
+    if (onVisibilityChange) { document.removeEventListener('visibilitychange', onVisibilityChange); onVisibilityChange = null; }
+    if (onFullscreenChange) { document.removeEventListener('fullscreenchange', onFullscreenChange); onFullscreenChange = null; }
+    document.removeEventListener('keydown', onKeydown);
+    try { if (powerSrc) powerSrc.disconnect(); } catch { /* ignore */ }
+    try { if (hrSrc && hrSrc !== powerSrc) hrSrc.disconnect(); } catch { /* ignore */ }
+    try { if (ftmsSrc) ftmsSrc.disconnect(); } catch { /* ignore */ }
+    session = null;
+    log('ride.discarded', { workout: workout.name });
+    onExit();
   }
 
   function finishRide() {

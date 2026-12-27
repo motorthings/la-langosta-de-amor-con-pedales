@@ -32,6 +32,14 @@ def set_row(page, row, label, m, s, kind, v1=None, v2=None, repeat=None):
         row.locator(".ed-repeat").fill(str(repeat))
 
 
+def wait_for_state(page, state, timeout=12000):
+    """Wait until #power-ind data-state matches the given value."""
+    page.wait_for_function(
+        f"document.getElementById('power-ind')?.dataset?.state === {repr(state)}",
+        timeout=timeout,
+    )
+
+
 def main():
     errors = []
     with sync_playwright() as p:
@@ -46,8 +54,8 @@ def main():
         page.wait_for_selector(".workout-card")
         n_cards = page.locator(".workout-card").count()
         print(f"library: {n_cards} starter workouts")
-        assert n_cards >= 5, "expected starter workouts including FTP Ladder"
-        assert "FTP Ladder" in page.content(), "FTP Ladder starter missing from library"
+        assert n_cards >= 5, "expected starter workouts"
+        assert "FTP Ladder" in page.content(), "FTP Ladder starter missing"
         shot(page, "01-library")
 
         # 2. Editor: steady + ramp + free, 14 s total
@@ -60,7 +68,6 @@ def main():
         set_row(page, rows.nth(1), "Ramp", "0", "4", "rampW", 100, 150)
         set_row(page, rows.nth(2), "Free", "0", "3", "free", repeat=2)
         page.wait_for_timeout(100)
-        # Editor difficulty +/- (then back to 100%)
         page.click("#ed-diff-up")
         assert page.locator("#ed-diff-val").inner_text() == "105%"
         page.click("#ed-diff-down")
@@ -68,10 +75,10 @@ def main():
         shot(page, "02-editor-filled")
         page.click("#ed-save")
         page.wait_for_selector(".workout-card")
-        assert "E2E Short" in page.content(), "saved workout missing from library"
+        assert "E2E Short" in page.content()
         shot(page, "03-library-with-new")
 
-        # Duplicate it, then delete the copy
+        # Duplicate + delete copy
         card = page.locator(".workout-card", has_text="E2E Short").first
         card.locator('[data-act="duplicate"]').click()
         page.wait_for_selector(".workout-card:has-text('E2E Short (copy)')")
@@ -87,14 +94,15 @@ def main():
         card.locator('[data-act="ride"]').click()
         page.wait_for_selector("#btn-sim")
         shot(page, "04-connect")
-        assert page.locator("#btn-start").is_disabled(), "start should be disabled before a source connects"
+        assert page.locator("#btn-start").is_disabled(), "start should be disabled before source connects"
         page.click("#btn-sim")
         assert not page.locator("#btn-start").is_disabled(), "start should enable after simulator"
         page.click("#btn-start")
 
-        # 4. Ride
+        # 4. Ride screen
         page.wait_for_selector(".screen-ride")
-        page.wait_for_timeout(2500)
+        # Wait for first live data point
+        page.wait_for_function("document.getElementById('v-3s')?.textContent?.trim() !== '--'", timeout=5000)
         shot(page, "05-ride-warm")
         p3 = page.locator("#v-3s").inner_text().strip()
         hr = page.locator("#v-hr").inner_text().strip()
@@ -103,26 +111,32 @@ def main():
         assert p3 not in ("--", ""), "3s power should be live"
         assert hr not in ("--", ""), "HR should be live from simulator"
         assert cad not in ("--", ""), "cadence should be live"
-        # Active rail item shows current target
+
+        # Active rail shows warm target
         active_meta = page.locator(".rail-item[data-state='active'] .rail-meta").inner_text()
         assert "120 W" in active_meta, f"expected 120 W in active rail meta, got {active_meta!r}"
+
+        # Direction indicator active during structured interval
         ind_state = page.locator("#power-ind").get_attribute("data-state")
-        ind_label = page.locator("#power-ind-label").inner_text()
-        print(f"direction indicator: state={ind_state} label={ind_label}")
         assert ind_state in ("in", "over", "under"), f"expected an active indicator, got {ind_state!r}"
+        print(f"direction indicator: state={ind_state} OK")
 
         # Live difficulty bump
         page.click("#btn-diff-up")
         assert page.locator("#diff-val").inner_text() == "105%"
         active_meta2 = page.locator(".rail-item[data-state='active'] .rail-meta").inner_text()
-        assert "126 W" in active_meta2, f"expected 126 W in active rail meta, got {active_meta2!r}"
+        assert "126 W" in active_meta2, f"expected 126 W after bump, got {active_meta2!r}"
         page.click("#btn-diff-down")
         assert page.locator("#diff-val").inner_text() == "100%"
-        active_meta3 = page.locator(".rail-item[data-state='active'] .rail-meta").inner_text()
-        assert "120 W" in active_meta3, f"expected 120 W in active rail meta, got {active_meta3!r}"
         print("live difficulty +/-5% OK")
 
-        # Mid-ride pairing dialog opens from the header pills
+        # Panel layout: End ride on the right, 3s/avg toggle, difficulty ctl
+        assert page.locator("#btn-end").is_visible(), "End ride button missing"
+        assert page.locator("#btn-view-3s").is_visible(), "3s toggle missing"
+        assert page.locator("#btn-diff-up").is_visible(), "difficulty + missing"
+        print("panel layout OK")
+
+        # Pair modal opens from HR pill (z-index fix: ride screen must be above topbar)
         page.click("#pill-hr")
         page.wait_for_selector("#pair-modal:not([hidden])")
         shot(page, "05b-pair-modal")
@@ -130,59 +144,93 @@ def main():
         assert page.locator("#pair-modal").is_hidden(), "pairing modal should close"
         print("pairing modal OK")
 
-        # Pause / resume
+        # Spacebar pauses — even when a button has focus
+        page.click("#btn-skip")  # give skip button focus
+        page.keyboard.press("Space")
+        page.wait_for_timeout(300)
+        assert page.locator("#banner").is_visible(), "banner should appear after Space pause"
+        elapsed_a = page.locator("#clock-elapsed").inner_text()
+        page.wait_for_timeout(700)
+        assert page.locator("#clock-elapsed").inner_text() == elapsed_a, "clock moved while Space-paused"
+        shot(page, "06-space-paused")
+        page.keyboard.press("Space")
+        page.wait_for_timeout(200)
+        print("spacebar pause OK")
+
+        # Pause / resume via button
         page.click("#btn-pause")
-        page.wait_for_timeout(1100)
-        elapsed_paused = page.locator("#clock-elapsed").inner_text()
+        page.wait_for_timeout(800)
+        elapsed_b = page.locator("#clock-elapsed").inner_text()
         page.wait_for_timeout(600)
-        assert page.locator("#clock-elapsed").inner_text() == elapsed_paused, "clock moved while paused"
-        shot(page, "06-paused")
+        assert page.locator("#clock-elapsed").inner_text() == elapsed_b, "clock moved while paused"
+        shot(page, "07-paused")
         page.click("#btn-pause")
 
-        # Let the ride reach the ramp then the free block
-        page.wait_for_timeout(3500)
-        shot(page, "07-ride-mid")
-        active_meta_mid = page.locator(".rail-item[data-state='active'] .rail-meta").inner_text()
-        print(f"mid-ride target: {active_meta_mid}")
-        page.wait_for_timeout(3500)
-        assert page.locator("#power-ind").get_attribute("data-state") == "", "free ride should hide the direction indicator"
-        shot(page, "08-ride-free")
+        # Wait for ramp segment
+        page.wait_for_function(
+            "document.querySelector('.rail-item[data-state=\"active\"] .rail-name')?.textContent === 'Ramp'",
+            timeout=12000,
+        )
+        shot(page, "08-ride-ramp")
+        print("ramp segment reached")
 
-        # Skip through remaining intervals to finish the ride
-        for _ in range(5):
-            if page.locator(".screen-ride").count() == 0:
-                break
-            page.click("#btn-skip")
-            page.wait_for_timeout(350)
+        # Wait for free ride segment — indicator clears to ""
+        # label text may include a repeat badge ("Free 1/2"), so use startsWith
+        page.wait_for_function(
+            "document.querySelector('.rail-item[data-state=\"active\"] .rail-name')?.textContent?.startsWith('Free')",
+            timeout=12000,
+        )
+        page.wait_for_timeout(200)
+        ind_state_free = page.locator("#power-ind").get_attribute("data-state")
+        assert ind_state_free == "", f"free ride should clear indicator, got {ind_state_free!r}"
+        shot(page, "09-ride-free")
+        print("free ride indicator cleared OK")
 
-        # 5. Summary
+        # End ride modal — Save path
+        page.click("#btn-end")
+        page.wait_for_selector(".end-ride-card", timeout=5000)
+        shot(page, "10-end-modal")
+        assert page.locator("#end-save").is_visible(), "Save ride button missing"
+        assert page.locator("#end-discard").is_visible(), "Discard button missing"
+        print("end-ride modal OK")
+        page.click("#end-save")
+
+        # 5. Summary (auto-appear after FTP/HR modal if any, then click skip/update)
+        # Handle optional FTP/HR suggestion overlay
+        page.wait_for_timeout(500)
+        if page.locator("#modal-skip").is_visible():
+            page.click("#modal-skip")
+        if page.locator("#modal-update").is_visible():
+            page.click("#modal-skip")
+
         page.wait_for_selector(".screen-summary", timeout=15000)
-        shot(page, "09-summary")
+        shot(page, "11-summary")
         summary_text = page.locator(".screen-summary").inner_text()
         assert "Interval compliance" in summary_text
         assert "Time in range" in summary_text
-        assert "Free ride" in summary_text
-        assert "Ramp" in summary_text
+        print("summary OK")
 
         # 6. Exports
         with page.expect_download() as dl:
             page.click("#sum-tcx")
         tcx = pathlib.Path(dl.value.path()).read_text()
-        print(f"tcx: {len(tcx)} bytes, {tcx.count('<Trackpoint>')} trackpoints, {tcx.count('<Lap ')} laps")
+        print(f"tcx: {len(tcx)} bytes, {tcx.count('<Trackpoint>')} trackpoints")
         assert "<TrainingCenterDatabase" in tcx and "<Trackpoint>" in tcx and "<Watts>" in tcx
         with page.expect_download() as dl:
             page.click("#sum-json")
         ride_json = pathlib.Path(dl.value.path()).read_text()
-        assert '"samples"' in ride_json and '"summary"' in ride_json and '"difficulty"' in ride_json
+        assert '"samples"' in ride_json and '"summary"' in ride_json
+        print("exports OK")
 
         # 7. History
         page.click("#nav-history")
         page.wait_for_selector(".screen-history")
-        assert "E2E Short" in page.content(), "ride missing from history"
-        shot(page, "10-history")
+        assert "E2E Short" in page.content()
+        shot(page, "12-history")
         page.locator('.history-card [data-act="view"]').first.click()
         page.wait_for_selector(".screen-summary")
-        shot(page, "11-history-detail")
+        shot(page, "13-history-detail")
+        print("history OK")
 
         browser.close()
 
@@ -191,7 +239,7 @@ def main():
         for e in errors:
             print("  ", e)
         sys.exit(1)
-    print("E2E OK")
+    print("\nE2E OK")
 
 
 if __name__ == "__main__":

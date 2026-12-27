@@ -4,8 +4,8 @@
 
 import {
   expandWorkout, workoutDuration, getFtp, uid, clampDifficulty, DIFFICULTY_STEP,
-} from './workouts.js';
-import { profileSvg, fmtTime, esc } from './ui.js';
+} from './workouts.js?v=5';
+import { profileSvg, fmtTime, esc } from './ui.js?v=5';
 
 const TARGET_KINDS = [
   ['pct', '% FTP'],

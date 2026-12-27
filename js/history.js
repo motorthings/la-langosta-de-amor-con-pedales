@@ -1,8 +1,8 @@
 // Saved rides, the end-of-ride summary, and exports.
 
-import { profileChart, fmtTime, esc, formatTarget } from './ui.js';
-import { buildTcx } from './export.js';
-import { log } from './log.js';
+import { profileChart, fmtTime, esc, formatTarget } from './ui.js?v=5';
+import { buildTcx } from './export.js?v=5';
+import { log } from './log.js?v=5';
 
 const RIDES_KEY = 'rc.rides';
 export const MAX_SAMPLES = 14400; // 4 h at 1 Hz

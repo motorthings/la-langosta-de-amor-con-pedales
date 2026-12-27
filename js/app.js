@@ -3,12 +3,12 @@
 import {
   loadWorkouts, saveWorkouts, saveWorkout, deleteWorkout, duplicateWorkout, uid, getFtp, setFtp,
   expandWorkout, workoutDuration, getProfile, setProfile, getMaxHr, calcMaxHr, ageFromDob,
-} from './workouts.js';
-import { renderEditor } from './editor.js';
-import { renderRideScreen } from './ride-ui.js';
-import { renderHistory, renderSummary } from './history.js';
-import { downloadLog, log } from './log.js';
-import { profileSvg, fmtTime, esc, segmentPeakW } from './ui.js';
+} from './workouts.js?v=5';
+import { renderEditor } from './editor.js?v=5';
+import { renderRideScreen } from './ride-ui.js?v=5';
+import { renderHistory, renderSummary } from './history.js?v=5';
+import { downloadLog, log } from './log.js?v=5';
+import { profileSvg, fmtTime, esc, segmentPeakW } from './ui.js?v=5';
 
 const root = document.getElementById('screen');
 
