@@ -591,8 +591,6 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
           <button class="btn-icon" id="btn-fullscreen" title="Fullscreen" aria-label="Toggle fullscreen">${ICONS.fullscreen}</button>
         </header>
 
-        <div class="banner" id="banner" hidden></div>
-
         <div class="ride-body">
           <div class="tile tile-primary hero-power" id="tile-3s">
             <div class="tile-top-row">
@@ -732,6 +730,7 @@ export function renderRideScreen(root, workout, { onExit, onFinished, resumeFrom
           </div>`}
         </div>
 
+        <div class="banner" id="banner" hidden></div>
 
         <div class="modal-backdrop" id="pair-modal" hidden>
           <div class="modal" role="dialog" aria-modal="true" aria-label="Pair devices">
